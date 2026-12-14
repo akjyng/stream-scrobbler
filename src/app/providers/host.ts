@@ -117,8 +117,10 @@ export class ProviderHost {
   private readonly usage = new Map<string, Usage>();
   private readonly now: () => number;
   private readonly timeoutMs: number;
+  private readonly loaded: LoadedProvider[];
 
   constructor(private readonly options: HostOptions) {
+    this.loaded = [...options.loaded];
     for (const entry of options.loaded) {
       if (entry.status === "loaded") this.providers.set(entry.provider.manifest.id, entry.provider);
     }
@@ -271,9 +273,22 @@ export class ProviderHost {
     return { active: id, state: "ready" };
   }
 
+  /** Add a provider loaded after startup (installed from the page). Replaces an entry for the same package. */
+  addLoaded(entry: LoadedProvider): { ok: true } | { ok: false; error: string } {
+    const others = this.loaded.filter((l) => l.packageName !== entry.packageName);
+    if (entry.status === "loaded") {
+      const id = entry.provider.manifest.id;
+      const owner = others.find((l) => l.status === "loaded" && l.provider.manifest.id === id);
+      if (owner) return { ok: false, error: `provider id "${id}" is already used by ${owner.packageName}` };
+      this.providers.set(id, entry.provider);
+    }
+    this.loaded.splice(0, this.loaded.length, ...others, entry);
+    return { ok: true };
+  }
+
   /** Every listed package, loaded or not, with what the settings UI shows. Never includes secrets. */
   list(): ProviderInfo[] {
-    return this.options.loaded.map((entry): ProviderInfo => {
+    return this.loaded.map((entry): ProviderInfo => {
       if (entry.status === "failed") {
         return {
           packageName: entry.packageName,

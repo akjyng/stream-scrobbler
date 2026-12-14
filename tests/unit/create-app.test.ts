@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -22,7 +23,9 @@ async function start(env: Record<string, string> = {}): Promise<App> {
 describe("createApp", () => {
   it("creates the provider directory, a default provider config and a pairing token", async () => {
     const app = await start();
-    expect(JSON.parse(await readFile(join(dir, "providers.json"), "utf8"))).toEqual({ providers: ["@stream-scrobbler/provider-audd"], active: null });
+    expect(JSON.parse(await readFile(join(dir, "providers.json"), "utf8"))).toEqual({ providers: [], active: null });
+    // Built-in providers load without being listed.
+    expect(app.host.list().map((p) => [p.packageName, p.status])).toEqual([["@stream-scrobbler/provider-audd", "loaded"]]);
     expect(JSON.parse(await readFile(join(dir, "providers", "package.json"), "utf8"))).toMatchObject({ private: true });
     expect(app.pairingToken).toMatch(/^[A-Za-z0-9_-]{32,}$/);
   });
@@ -64,6 +67,37 @@ describe("createApp", () => {
     const res = await fetch(`${address}/api/lastfm`, { headers: { "x-scrobbler-token": app.pairingToken } });
     expect(await res.json()).toMatchObject({ configured });
   });
+
+  it("installs a provider listed as available from a local folder, with real npm, and loads it", async () => {
+    const src = join(dir, "..", `${dir.split("/").pop() ?? "x"}-provider`);
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, "package.json"), JSON.stringify({ name: "scrobbler-provider-local", version: "0.1.0", type: "module", main: "index.js",
+      scripts: { postinstall: "node -e \"require('fs').writeFileSync('SCRIPT_RAN','')\"" } }));
+    await writeFile(join(src, "index.js"), `export default {
+  manifest: { id: "local", name: "Local test provider", version: "0.1.0", apiVersion: 1, description: "test", official: false,
+    audio: { sampleRate: 16000, channels: 1, clipLengthSec: { min: 1, max: 20, default: 10 } },
+    limits: { minIntervalSec: 0, billing: "free" }, settings: [], capabilities: { songOffset: true, duration: false } },
+  create: () => ({ recognise: () => Promise.resolve({ kind: "no-match" }) }),
+};\n`);
+    await writeFile(join(dir, "providers.json"), JSON.stringify({ providers: [], active: null, available: [{ package: "scrobbler-provider-local", source: src }] }));
+    try {
+      const app = await start();
+      const address = await app.listen();
+      const headers = { "x-scrobbler-token": app.pairingToken, "content-type": "application/json" };
+      const res = await fetch(`${address}/api/providers/install`, { method: "POST", headers, body: JSON.stringify({ package: "scrobbler-provider-local" }) });
+      expect(await res.json()).toEqual({ ok: true, id: "local" });
+      expect(app.host.list().find((p) => p.id === "local")).toMatchObject({ status: "loaded", source: "provider-dir" });
+      expect((JSON.parse(await readFile(join(dir, "providers.json"), "utf8")) as { providers: string[] }).providers).toEqual(["scrobbler-provider-local"]);
+      // A copy, not a link, and install scripts did not run.
+      const installed = join(dir, "providers", "node_modules", "scrobbler-provider-local");
+      expect(lstatSync(installed).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(installed, "SCRIPT_RAN"))).toBe(false);
+      expect(existsSync(join(src, "SCRIPT_RAN"))).toBe(false);
+      expect(await app.host.setActive("local")).toEqual({ ok: true });
+    } finally {
+      await rm(src, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("serves the API on the given port", async () => {
     const app = await start();

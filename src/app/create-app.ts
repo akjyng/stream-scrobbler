@@ -13,7 +13,9 @@ import { Repository } from "./db/repository.js";
 import { DurationLookup } from "./metadata/duration-lookup.js";
 import { ItunesSource } from "./metadata/itunes.js";
 import { RecognitionPipeline } from "./pipeline.js";
-import { parseProviderConfig, serializeProviderConfig, type ProviderConfig } from "./providers/config.js";
+import { LocalCatalogue } from "./providers/catalogue.js";
+import { parseProviderConfig, providersToLoad, serializeProviderConfig, type ProviderConfig } from "./providers/config.js";
+import { installLocalProvider } from "./providers/installer.js";
 import { ProviderHost } from "./providers/host.js";
 import { loadProviders } from "./providers/loader.js";
 import type { Env } from "./providers/settings.js";
@@ -22,7 +24,8 @@ import { HelixClient } from "./twitch/helix.js";
 import { StreamTracker } from "./twitch/streams.js";
 import { VodResolver } from "./twitch/vods.js";
 
-export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { providers: ["@stream-scrobbler/provider-audd"], active: null };
+/** Built-in providers (BUILT_IN_PROVIDERS) are always loaded, so the default lists none. */
+export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { providers: [], active: null };
 const TICK_MS = 15_000;
 
 export interface App {
@@ -76,14 +79,15 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     repo.setKv("pairing_token", pairingToken);
   }
 
-  const loaded = await loadProviders(providerConfig.providers, { providerDir });
+  const loaded = await loadProviders(providersToLoad(providerConfig), { providerDir });
   for (const l of loaded) {
     if (l.status === "failed") deps.log?.("warn", `provider ${l.packageName}: ${l.error}`);
   }
 
-  const billing = new Map(loaded.flatMap((l) => (l.status === "loaded" ? [[l.provider.manifest.id, l.provider.manifest.limits.billing] as const] : [])));
 
-  const host = new ProviderHost({
+  // Read from the host, so providers installed while running get their default cap too.
+  const billingOf = (id: string) => host.list().find((p) => p.id === id)?.manifest?.limits.billing;
+  const host: ProviderHost = new ProviderHost({
     loaded,
     active: providerConfig.active,
     settingsStore: repo.providerSettings,
@@ -94,7 +98,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
       const s = loadAppSettings(repo);
       return s.clipLengthSec === undefined ? { captureIntervalSec: s.captureIntervalSec } : { captureIntervalSec: s.captureIntervalSec, clipLengthSec: s.clipLengthSec };
     },
-    userDailyCap: (id) => dailyCapFor(loadAppSettings(repo), id, billing.get(id)),
+    userDailyCap: (id): number | undefined => dailyCapFor(loadAppSettings(repo), id, billingOf(id)),
     onActiveChange: (active) => {
       providerConfig = { ...providerConfig, active };
       writeFileSync(configPath, serializeProviderConfig(providerConfig));
@@ -142,6 +146,17 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     version: VERSION,
     ...(vods && { vods }),
     lastfm,
+    catalogue: new LocalCatalogue({
+      dataDir: config.dataDir,
+      host,
+      getConfig: () => providerConfig,
+      saveConfig: (c) => {
+        providerConfig = c;
+        writeFileSync(configPath, serializeProviderConfig(c));
+      },
+      install: (entry) => installLocalProvider(entry, { dataDir: config.dataDir }),
+      load: (pkg) => loadProviders([pkg], { providerDir }),
+    }),
   });
 
   const timer = setInterval(() => {

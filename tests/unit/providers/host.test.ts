@@ -264,3 +264,34 @@ describe("ProviderHost: persisted usage", () => {
   });
 });
 
+
+describe("ProviderHost.addLoaded (installing while running)", () => {
+  it("adds a newly loaded provider, which can then be listed and activated", async () => {
+    const { host } = setup();
+    const extra = createFakeProvider({ manifest: { id: "extra", name: "Extra" } });
+    expect(host.addLoaded({ status: "loaded", packageName: "extra-provider", source: "provider-dir", provider: extra })).toEqual({ ok: true });
+    expect(host.list().map((p) => p.packageName)).toContain("extra-provider");
+    expect(await host.setActive("extra")).toEqual({ ok: true });
+  });
+
+  it("replaces an earlier failed entry for the same package", () => {
+    const { host } = setup();
+    const fixed = createFakeProvider({ manifest: { id: "fixed" } });
+    host.addLoaded({ status: "loaded", packageName: "broken-provider", source: "provider-dir", provider: fixed });
+    expect(host.list().filter((p) => p.packageName === "broken-provider")).toMatchObject([{ status: "loaded", id: "fixed" }]);
+  });
+
+  it("refuses a provider whose id is already taken", () => {
+    const { host, fake } = setup();
+    const dup = createFakeProvider({ manifest: { id: fake.manifest.id } });
+    expect(host.addLoaded({ status: "loaded", packageName: "dup", source: "provider-dir", provider: dup })).toEqual({
+      ok: false, error: `provider id "${fake.manifest.id}" is already used by @stream-scrobbler/provider-fake`,
+    });
+  });
+
+  it("records a failed load so the page can show why", () => {
+    const { host } = setup();
+    host.addLoaded({ status: "failed", packageName: "bad", error: "invalid manifest" });
+    expect(host.list().find((p) => p.packageName === "bad")).toMatchObject({ status: "failed", error: "invalid manifest" });
+  });
+});
