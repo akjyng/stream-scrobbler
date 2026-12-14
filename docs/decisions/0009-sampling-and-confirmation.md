@@ -7,8 +7,9 @@
 expected end).
 **Decision:** a fixed, configurable interval (default one 10 s clip every 30 s).
 **Rationale:** simple and predictable, and it notices skipped or cut-short songs and talk
-breaks that an adaptive scheme would sleep through. It costs more requests (≈120 per listening
-hour), which the request counter and daily cap make visible.
+breaks that an adaptive scheme would sleep through. It sends more recognition requests
+(≈120 per listening hour), which the usage counter makes visible. With the provider in 0014
+they cost nothing, but they should stay polite (see SPEC §7).
 
 ## Confirmation and deduplication
 **Options:** any single match; two matching clips; two matching clips whose timing is

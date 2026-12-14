@@ -17,12 +17,13 @@ itself on a server, or from the browser tab you're watching it in.
 
 ## Decision
 Option 4. A Manifest V3 extension captures tab audio (`chrome.tabCapture` stream id from the
-service worker after a user gesture → offscreen document → `MediaRecorder` clips) and posts
-clips to a local Node.js app. The app handles recognition, confirmation, SQLite storage,
+service worker after a user gesture → offscreen document → 16 kHz PCM clips via the Web
+Audio API) and posts clips to a local Node.js app. The app handles recognition, confirmation, SQLite storage,
 Twitch Helix, Last.fm and the review UI.
 
 ## Rationale
-- Capture is lightweight: no streamlink/ffmpeg, and clips are tens of kilobytes.
+- Capture is lightweight: no streamlink/ffmpeg and no encoder; a 10 s clip is about 320 kB
+  and only goes to localhost.
 - It only records what you are actually watching, which suits scrobbling.
 - API secrets (Last.fm shared secret, Twitch client secret) stay out of the browser.
 - Most logic sits in plain Node code that is easy to test.

@@ -13,9 +13,10 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0005 | [ESLint with type-aware typescript-eslint rules](0005-eslint.md) | Accepted |
 | 0006 | [gitleaks secret scan as a versioned pre-commit hook](0006-secret-scan-hook.md) | Accepted |
 | 0007 | [Browser extension for capture, local app for everything else](0007-extension-plus-local-app.md) | Accepted |
-| 0008 | [Recognition via AudD's per-clip endpoint, behind a provider interface](0008-recognition-provider.md) | Accepted |
+| 0008 | [Recognition via AudD's per-clip endpoint, behind a provider interface](0008-recognition-provider.md) | Superseded by 0014 |
 | 0009 | [Fixed-interval sampling; confirmation by agreeing start times](0009-sampling-and-confirmation.md) | Accepted |
 | 0010 | [SQLite via Node's built-in `node:sqlite`](0010-sqlite-node-builtin.md) | Accepted |
 | 0011 | [Fastify for the local HTTP server; zod for runtime validation](0011-fastify-and-zod.md) | Accepted |
 | 0012 | [Protecting the local app: loopback only, pairing token, strict CORS](0012-localhost-security.md) | Accepted |
 | 0013 | [Preact for the review UI; esbuild for bundling](0013-ui-and-extension-build.md) | Accepted |
+| 0014 | [Recognition via Shazam's unofficial API, behind a provider interface](0014-shazam-unofficial-recognition.md) | Accepted |

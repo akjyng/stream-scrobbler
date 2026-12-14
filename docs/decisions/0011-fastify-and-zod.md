@@ -6,8 +6,8 @@
 Node's `http` module; Express; Hono; Fastify.
 
 ## Decision
-Fastify, with zod schemas validating every external payload: extension requests, AudD,
-Twitch and Last.fm responses.
+Fastify, with zod schemas validating every external payload: extension requests, Shazam,
+iTunes Search, Twitch and Last.fm responses.
 
 ## Rationale
 Fastify's `inject()` makes API tests fast and needs no open ports. It has good TypeScript

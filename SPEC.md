@@ -21,7 +21,6 @@ sites (e.g. YouTube live) can be added later mainly by adding site-specific meta
 ### Non-goals (this version)
 - Monitoring streams you are not watching (no server-side stream capture).
 - Building a fingerprint catalogue: recognition uses an external service.
-- Unofficial or reverse-engineered recognition APIs.
 - Multi-user use or hosting; it is a single-user tool that runs on your own machine.
 - "Now playing" updates to Last.fm.
 
@@ -34,13 +33,13 @@ Two parts, both TypeScript:
 ┌───────────────────────────────────────┐      ┌───────────────────────────────────────────┐
 │ Extension (Manifest V3)               │      │ Local app (Node.js)                       │
 │                                       │ HTTP │                                           │
-│  toolbar click ─► service worker ─────┼─────►│  /api/clips ─► Recogniser (AudD | ...)    │
+│  toolbar click ─► service worker ─────┼─────►│  /api/clips ─► Recogniser (Shazam | ...)  │
 │   (tabCapture stream id)              │      │                   │                       │
 │        │                              │      │                   ▼                       │
 │        ▼                              │      │            Confirmation & dedup           │
 │  offscreen document                   │      │                   │                       │
 │   - plays tab audio back to you       │      │                   ▼                       │
-│   - records clips (MediaRecorder)     │      │  SQLite ◄── Timing & VOD (Twitch Helix)   │
+│   - records 16 kHz PCM clips          │      │  SQLite ◄── Timing & VOD (Twitch Helix)   │
 │                                       │      │     │                                     │
 │  side panel ──── review UI ───────────┼─────►│     └──► Review UI + API ──► Last.fm      │
 └───────────────────────────────────────┘      └───────────────────────────────────────────┘
@@ -51,15 +50,16 @@ Two parts, both TypeScript:
   id (`chrome.tabCapture.getMediaStreamId`) and starts the offscreen document. It works out
   the channel from the tab URL (`twitch.tv/<channel>`).
 - *Offscreen document*: opens the tab's audio stream and routes it back to the speakers,
-  because capturing a tab otherwise mutes it for you. It records a clip every
-  `captureIntervalSec` and posts each clip to the local app.
+  because capturing a tab otherwise mutes it for you. Every `captureIntervalSec` it takes a
+  clip of raw audio, downmixes and resamples it to 16 kHz mono 16-bit PCM (Web Audio API, no
+  encoder needed), and posts it to the local app.
 - *Side panel*: shows the review UI served by the local app, plus capture status (listening /
   paused / error, requests used).
 
 **Local app**: everything else.
 - HTTP API on `127.0.0.1` for the extension and the review UI.
-- Recogniser interface with an AudD implementation. ACRCloud can be added later behind the
-  same interface.
+- Recogniser interface with a Shazam implementation (see §3 and §12). AudD or ACRCloud can be
+  added later behind the same interface.
 - Confirmation/dedup engine (pure logic, §4).
 - Twitch Helix client for stream metadata and VODs.
 - Last.fm client (web auth, signing, scrobbling).
@@ -71,7 +71,7 @@ Two parts, both TypeScript:
 |---|---|---|
 | Language/runtime | TypeScript (strict), Node.js 22+ | 0001 |
 | Architecture | Extension for capture, local app for the rest | 0007 |
-| Recognition | AudD standard (per-clip) endpoint behind a provider interface | 0008 |
+| Recognition | Shazam's unofficial recognition endpoint, signature computed locally, behind a provider interface | 0014 (replaces 0008) |
 | Sampling & confirmation | Fixed interval; confirmation by agreeing start times | 0009 |
 | Storage | SQLite via Node's built-in `node:sqlite` | 0010 |
 | Local HTTP server & validation | Fastify; zod for every external payload | 0011 |
@@ -85,24 +85,48 @@ Records are in `docs/decisions/`.
 ### Capture loop
 1. You open a Twitch stream in Chrome and click the extension's toolbar button. That click is
    the user gesture tab capture requires.
-2. The offscreen document records a clip of `clipLengthSec` (default 10 s) every
-   `captureIntervalSec` (default 30 s), as WebM/Opus via `MediaRecorder`.
+2. The offscreen document takes a clip of `clipLengthSec` (default 10 s) every
+   `captureIntervalSec` (default 30 s), as 16 kHz mono 16-bit PCM.
 3. Each clip is posted to the local app with: channel, tab URL, `capturedAt` (UTC ms, the
    wall-clock time the clip *started*) and the clip length.
-4. The local app sends the clip to the recogniser, records an **observation** and runs the
+4. The local app passes the clip to the recogniser, records an **observation** and runs the
    confirmation engine. Clips are not stored after recognition.
-5. Capture stops when you click the button again, close or navigate away from the tab, or
-   when the request budget is reached (§7).
+5. Capture stops when you click the button again, or close or navigate away from the tab. It
+   pauses if the recogniser is rate-limited or failing (§7).
 
-### Recognition results
-- AudD `status="success"` with `result=null` is a **no-match observation**, a normal outcome.
-  It is not an error.
-- On a match, the observation stores artist, title, album, `timecode` (the position *within
-  the song* where the clip occurred), the song link, and the track duration if known.
-- **Duration** comes from the AudD `return=spotify,apple_music` metadata when present
-  (Spotify `duration_ms`, Apple Music `durationInMillis`); otherwise from Last.fm
-  `track.getInfo`; otherwise it is left unknown, and you can enter it in the review UI.
-- `status="error"` is handled by error family (§7). It never creates an observation.
+### Recognition (Shazam, unofficial)
+Shazam has no public web API. Its apps compute an audio **signature** (spectral-peak
+fingerprint) on the device and send only that signature to Shazam's servers. This app does the
+same:
+1. The local app computes a Shazam signature from the PCM clip, using an existing open-source
+   implementation of the reverse-engineered algorithm (chosen in the implementation plan,
+   after checking its licence and that it still works).
+2. It posts the signature to Shazam's (undocumented) recognition endpoint, as the Shazam
+   apps do.
+3. The response is parsed defensively (zod). Nothing in it is guaranteed.
+
+Outcomes:
+- A response with no matches is a **no-match observation**, a normal outcome. It is not an
+  error.
+- On a match, the observation stores artist, title, album and release year when present,
+  Shazam's track key, the match **offset** (the position *within the song* where the clip
+  occurred; called `songOffset` below), and the track duration if known. If the match reports
+  a time skew (the audio plays faster or slower than the original, e.g. a sped-up version),
+  that is kept as a note for review.
+- **Duration** isn't reliably in Shazam's response. It comes from the iTunes Search API (a
+  lookup by the Apple Music id Shazam returns, or a search by artist and title), then from
+  Last.fm `track.getInfo`. Otherwise it is left unknown, and you can enter it in the review UI.
+- HTTP errors, rate-limiting and unparseable responses are handled per §7. They never create
+  observations.
+
+### Risk: unofficial API
+The endpoint and signature format are reverse-engineered and may change or be blocked at any
+time, and using them is probably outside Shazam's terms. This is accepted for a personal tool.
+Mitigations:
+- Recognition sits behind a `Recogniser` interface, so another provider can be swapped in.
+- The client keeps request rates low.
+- Failures surface clearly in the side panel ("recognition unavailable"), with no silent loss
+  of data. Capture state and existing entries are unaffected.
 
 ## 4. Confirmation and deduplication
 
@@ -110,14 +134,14 @@ A single match does not prove a song was heard: talking over the music causes bo
 false positives. The engine is pure, deterministic logic.
 
 **Implied start.** For a match observation,
-`impliedStart = capturedAt − timecode`. Two clips of the same playback should give nearly the
-same implied start; this is the same thing as "the timecode advanced by the real time
+`impliedStart = capturedAt − songOffset`. Two clips of the same playback should give nearly
+the same implied start; this is the same thing as "the song offset advanced by the real time
 between the clips".
 
 **Song key.** Normalised `artist + title`: case-folded, whitespace collapsed, and featured-artist
 suffixes and bracketed tags stripped (e.g. `feat. X`, `(Remastered 2011)`), so that
-cosmetic differences still group together. The Spotify track id is used as the key instead
-when present.
+cosmetic differences still group together. Shazam's track key is used as the key instead when
+present.
 
 **Play.** A play is one playback of one song. A new match observation joins an existing play
 when it has the same song key and `|impliedStart − play.estimatedStart| ≤ startToleranceSec`
@@ -138,7 +162,7 @@ talking for 20 s mid-song produces a gap, not two entries. A play is *closed* wh
 
 **Estimates on a play.**
 - `estimatedStart` is the median implied start of its observations. That is robust to one
-  bad timecode.
+  bad offset.
 - `detectedAt` is the `capturedAt` of the first match observation.
 - `heardFrom` / `heardUntil` run from the first matching clip's start to the last matching clip's end.
 - `playedSec = min(heardUntil, estimatedStart + duration) − max(heardFrom, estimatedStart)`,
@@ -221,7 +245,7 @@ is not.
   message.
 - An entry is never sent twice once it is *scrobbled* (idempotent by entry id).
 
-## 7. Errors, rate limits and request budget
+## 7. Errors and rate limits
 
 - **Back-off.** Every external call uses exponential back-off with jitter (base 1 s, cap 60 s,
   max 5 attempts) on network errors, HTTP 5xx, 429 and the provider's "temporarily
@@ -229,13 +253,14 @@ is not.
 - **Twitch.** Uses an app access token (client-credentials). It refreshes the token on 401 and
   respects the `Ratelimit-Remaining` / `Ratelimit-Reset` headers.
 - **Last.fm.** Stays well under its published per-key rate; batches scrobbles.
-- **AudD.** Quota/subscription errors pause capture, and the side panel says why. Auth errors
-  mean the token is wrong. Clips are not retried more than once: a stale clip is worth little,
-  and the next clip is coming anyway.
-- **Request budget.** Each clip costs one recognition request. The app counts requests used
-  (per day and in total) and stops capture at `dailyRequestCap` (default 150, configurable;
-  0 = no cap). The side panel shows the count. At the default 30 s interval, one hour of
-  listening is about 120 requests.
+- **Shazam.** At most one recognition request per clip, never more often than every
+  `captureIntervalSec`, and never retried: a stale clip is worth little, and the next clip is
+  coming anyway. On HTTP 429 or repeated failures, recognition pauses with growing back-off
+  (up to 10 minutes) and the side panel says why. Clips that arrive while paused are dropped.
+  Responses that no longer match the expected shape are logged (shape only, no audio) and
+  shown as "recognition unavailable — the unofficial API may have changed".
+- **Usage counter.** The app counts recognition requests (per day and in total) and shows the
+  count in the side panel, so unusual volumes are visible. There is no paid quota to protect.
 
 ## 8. Review UI
 
@@ -254,15 +279,15 @@ tab:
 
 ## 9. Security and privacy
 
-- Secrets (AudD token, Twitch client id/secret, Last.fm API key/secret) live only in the local
-  app's `.env`; the extension has none. The Last.fm session key is stored in the SQLite file,
+- Secrets (Twitch client id/secret, Last.fm API key/secret) live only in the local app's
+  `.env`; the extension has none. Shazam recognition needs no key. The Last.fm session key is stored in the SQLite file,
   which is git-ignored.
 - The local app binds to `127.0.0.1` only.
 - Any website could send requests to a localhost port, so state-changing endpoints require a
   **pairing token**. The app generates it on first run and you paste it into the extension
   once. CORS allows only the extension's origin and the app's own pages.
-- Audio clips are sent to the recognition provider and then discarded; they are never written
-  to disk.
+- Audio never leaves your machine: only the fingerprint signature is sent to Shazam. Clips are
+  discarded after the signature is computed and are never written to disk.
 
 ## 10. Configuration
 
@@ -278,7 +303,6 @@ tab:
 | `streamRefreshSec` | 120 |
 | `streamLatencySec` | 5 |
 | `vodOffsetSec` | −10 |
-| `dailyRequestCap` | 150 |
 
 ## 11. Testing
 
@@ -286,8 +310,11 @@ tab:
   play grouping, confirmation and dedup, play closing, `playedSec`, Last.fm eligibility, api_sig
   signing, stream elapsed time, VOD offset and URL formatting, muted-segment detection,
   back-off schedules.
-- **External APIs mocked** (AudD, Twitch, Last.fm) using recorded/realistic payloads, including
-  `result=null`, error responses, offline channel, no VOD, rate-limit responses.
+- **External APIs mocked** (Shazam, iTunes Search, Twitch, Last.fm) using recorded/realistic
+  payloads, including no-match responses, changed/unparseable responses, error responses,
+  offline channel, no VOD and rate-limit responses.
+- **Signature generation** tested against a fixture: a known PCM clip must produce the
+  expected signature.
 - **Local API tests** with Fastify's request injection against an in-memory SQLite.
 - **Review UI tests** in a real browser (Playwright).
 - **Opt-in live checks** (`npm run test:live`) against the real APIs, using few requests.
@@ -296,14 +323,13 @@ tab:
 
 ## 12. Open questions (to settle against real data)
 
-1. Does AudD's standard endpoint accept WebM/Opus clips from `MediaRecorder`? If not, record
-   WAV, or convert in the offscreen document.
-2. What exactly does AudD's `timecode` refer to (start of the clip vs. the matched fragment),
-   and at what precision? This sets `startToleranceSec`.
-3. Typical Twitch viewer latency, to calibrate `streamLatencySec` and `vodOffsetSec` against
+1. Which signature implementation to use (WebAssembly build of the Rust implementation vs. a
+   pure TypeScript one): its licence, and whether it still gets matches from Shazam today.
+2. What exactly Shazam's match `offset` refers to (start of the clip vs. the matched fragment),
+   and how precise it is. This sets `startToleranceSec`.
+3. How often Shazam rate-limits a client sending one request per 30 s, over a long session.
+4. Typical Twitch viewer latency, to calibrate `streamLatencySec` and `vodOffsetSec` against
    real VOD links.
-4. Twitch `muted_segments` offsets: seconds from VOD start? To be confirmed on a real muted
+5. Twitch `muted_segments` offsets: seconds from VOD start? To be confirmed on a real muted
    VOD.
-5. Last.fm's exact limit on old scrobble timestamps.
-6. AudD's per-request price after the free trial; it doesn't affect the design but does affect
-   your costs.
+6. Last.fm's exact limit on old scrobble timestamps.

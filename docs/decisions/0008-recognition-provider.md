@@ -1,6 +1,6 @@
 # 0008 — Recognition via AudD's per-clip endpoint, behind a provider interface
 
-**Status:** Accepted
+**Status:** Superseded by [0014](0014-shazam-unofficial-recognition.md)
 
 ## Context
 Recognition needs a large fingerprint catalogue, which only a service can provide.
