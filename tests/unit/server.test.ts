@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakeProvider, type FakeProviderOptions } from "@stream-scrobbler/provider-fake";
 import { openDatabase } from "../../src/app/db/database.js";
@@ -30,7 +31,10 @@ async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null =
     capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => undefined,
   });
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
-  const app = await buildServer({ repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test" });
+  const app = await buildServer({
+    repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test",
+    uiDir: fileURLToPath(new URL("../fixtures/ui/", import.meta.url)),
+  });
   close = () => app.close();
   return { app, repo, host, fake, now };
 }
@@ -314,5 +318,35 @@ describe("server: review actions", () => {
   it("shows Last.fm eligibility with a reason", async () => {
     const { app } = await withPlay();
     expect((await get(app, "/api/plays"))[0]).toMatchObject({ eligibility: { eligible: false, reason: expect.stringContaining("needs 100 s") as string } });
+  });
+});
+
+describe("server: host check and the review page", () => {
+  it("refuses requests addressed to another host name (DNS rebinding)", async () => {
+    const { app } = await setup();
+    const r = await app.inject({ method: "GET", url: "/api/health", headers: { host: "evil.example:8790" } });
+    expect(r.statusCode).toBe(403);
+    for (const host of ["127.0.0.1:8790", "localhost:8790", "[::1]:8790", "localhost"]) {
+      expect((await app.inject({ method: "GET", url: "/api/health", headers: { host } })).statusCode).toBe(200);
+    }
+  });
+
+  it("serves the page with the pairing token, without needing the token", async () => {
+    const { app } = await setup();
+    const r = await app.inject({ method: "GET", url: "/" });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["content-type"]).toContain("text/html");
+    expect(r.body).toContain(`<meta name="scrobbler-token" content="${TOKEN}">`);
+    expect(r.headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(r.headers["x-frame-options"]).toBeUndefined();
+  });
+
+  it("serves the page's script and refuses paths outside the UI folder", async () => {
+    const { app } = await setup();
+    const js = await app.inject({ method: "GET", url: "/ui/app.js" });
+    expect(js.statusCode).toBe(200);
+    expect(js.headers["content-type"]).toContain("javascript");
+    expect((await app.inject({ method: "GET", url: "/ui/../package.json" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/ui/%2e%2e/package.json" })).statusCode).toBe(404);
   });
 });
