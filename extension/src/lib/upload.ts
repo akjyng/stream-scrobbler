@@ -58,7 +58,7 @@ export function interpretClipResponse(status: number, body: unknown): ClipVerdic
       return { kind: "ok", outcome: "match", ...(label !== undefined && { label }) };
     }
     case "no-match":
-      return { kind: "ok", outcome: "no-match" };
+      return { kind: "ok", outcome: "no-match", ...(body.stream === "offline" && { label: "channel appears offline" }) };
     case "error":
       return { kind: "ok", outcome: "error", ...(detail !== undefined && { label: detail }) };
     case "skipped":

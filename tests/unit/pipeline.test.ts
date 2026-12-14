@@ -6,6 +6,7 @@ import { Repository } from "../../src/app/db/repository.js";
 import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
 import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
+import type { StreamState } from "../../src/app/twitch/streams.js";
 
 const T0 = Date.UTC(2026, 11, 14, 21, 0, 0);
 const match = (offset: number, extra: object = {}) =>
@@ -13,7 +14,14 @@ const match = (offset: number, extra: object = {}) =>
 
 let setups = 0;
 
-function setup(fakeOpts: FakeProviderOptions = {}, opts: { repo?: Repository; lookup?: (q: { artist: string; title: string }) => Promise<number | undefined> } = {}) {
+function setup(
+  fakeOpts: FakeProviderOptions = {},
+  opts: {
+    repo?: Repository;
+    lookup?: (q: { artist: string; title: string }) => Promise<number | undefined>;
+    stream?: StreamState;
+  } = {},
+) {
   let now = T0;
   let n = 0;
   const prefix = `s${String(++setups)}`;
@@ -31,6 +39,8 @@ function setup(fakeOpts: FakeProviderOptions = {}, opts: { repo?: Repository; lo
     userDailyCap: () => undefined,
   });
   const lookups: string[] = [];
+  const streamLookups: string[] = [];
+  const vodLookups: string[] = [];
   const pipeline = new RecognitionPipeline({
     repo,
     host,
@@ -43,11 +53,15 @@ function setup(fakeOpts: FakeProviderOptions = {}, opts: { repo?: Repository; lo
     playSettings: () => DEFAULT_PLAY_SETTINGS,
     now: () => now,
     newId: () => `${prefix}-${String(++n)}`,
+    ...(opts.stream && {
+      streams: { current: (channel: string) => { streamLookups.push(channel); return Promise.resolve(opts.stream as StreamState); } },
+      vods: { ensure: (streamId: string, userId: string) => { vodLookups.push(`${streamId}/${userId}`); return Promise.resolve(); } },
+    }),
   });
   const clip = (atSec: number, overrides: Partial<AudioClip> = {}): AudioClip => ({
     pcm: new Int16Array(16000 * 10), sampleRate: 16000, channels: 1, capturedAt: T0 + atSec * 1000, ...overrides,
   });
-  return { repo, pipeline, fake, clip, lookups, setNow: (sec: number) => { now = T0 + sec * 1000; } };
+  return { repo, pipeline, fake, clip, lookups, streamLookups, vodLookups, setNow: (sec: number) => { now = T0 + sec * 1000; } };
 }
 
 describe("RecognitionPipeline", () => {
@@ -119,3 +133,32 @@ describe("RecognitionPipeline", () => {
     expect(repo.listPlays({})[0]).toMatchObject({ closed: true, closedReason: "gap" });
   });
 });
+
+describe("RecognitionPipeline: streams", () => {
+  const live: StreamState = { status: "live", stream: { id: "s1", userId: "u1", login: "chan", startedAt: T0 - 3_600_000 } };
+
+  it("tags plays with the live stream and looks up its VOD once the play is confirmed", async () => {
+    const { pipeline, repo, clip, vodLookups } = setup({ script: [match(40), match(70)] }, { stream: live });
+    const first = await pipeline.handleClip({ channel: "chan" }, clip(100));
+    expect(first.stream).toBe("live");
+    expect(vodLookups).toEqual([]);
+    await pipeline.handleClip({ channel: "chan" }, clip(130));
+    expect(vodLookups).toEqual(["s1/u1"]);
+    expect(repo.listPlays({}, { streamLatencySec: 0, vodOffsetSec: 0 })[0]).toMatchObject({ streamId: "s1", streamElapsedSec: 3660 });
+  });
+
+  it("records plays without stream data when the channel is offline, and says so", async () => {
+    const { pipeline, repo, clip, vodLookups } = setup({ script: [match(40), match(70)] }, { stream: { status: "offline" } });
+    expect((await pipeline.handleClip({ channel: "chan" }, clip(100))).stream).toBe("offline");
+    await pipeline.handleClip({ channel: "chan" }, clip(130));
+    expect(repo.listPlays({})[0]).toMatchObject({ confirmed: true, streamId: null, vod: null });
+    expect(vodLookups).toEqual([]);
+  });
+
+  it("doesn't look up a stream for clips without a channel", async () => {
+    const { pipeline, clip, streamLookups } = setup({ script: [match(40)] }, { stream: live });
+    expect((await pipeline.handleClip({}, clip(100))).stream).toBeUndefined();
+    expect(streamLookups).toEqual([]);
+  });
+});
+

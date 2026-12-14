@@ -68,6 +68,7 @@ describe("interpretClipResponse", () => {
     [200, { outcome: "match", play: { artist: "A", title: "T", confirmed: true } }, { kind: "ok", outcome: "match", label: "A – T" }],
     [200, { outcome: "match", play: { artist: "A", title: "T", confirmed: false } }, { kind: "ok", outcome: "match", label: "A – T (unconfirmed)" }],
     [200, { outcome: "no-match" }, { kind: "ok", outcome: "no-match" }],
+    [200, { outcome: "no-match", stream: "offline" }, { kind: "ok", outcome: "no-match", label: "channel appears offline" }],
     [200, { outcome: "skipped", detail: "paused: quota", retryAt: 5000 }, { kind: "wait", until: 5000, detail: "paused: quota" }],
     [200, { outcome: "skipped", detail: "no-provider: none" }, { kind: "wait", until: undefined, detail: "no-provider: none" }],
     [200, { outcome: "error", detail: "transient: blip" }, { kind: "ok", outcome: "error", label: "transient: blip" }],

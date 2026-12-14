@@ -206,3 +206,25 @@ describe("server: app settings", () => {
     expect((await app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).json()).toMatchObject({ captureIntervalSec: 45 });
   });
 });
+
+describe("server: play VOD actions", () => {
+  it("adjusts a play's VOD offset, validating the value", async () => {
+    const { app, now } = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });
+    await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload: pcmBody(1) });
+    const [play] = (await app.inject({ method: "GET", url: "/api/plays", headers: auth })).json<{ id: string }[]>();
+    const id = play?.id ?? "";
+    const ok = await app.inject({ method: "PATCH", url: `/api/plays/${id}`, headers: auth, payload: { vodOffsetAdjustSec: -15 } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ id, vodOffsetAdjustSec: -15 });
+    expect((await app.inject({ method: "PATCH", url: `/api/plays/${id}`, headers: auth, payload: { vodOffsetAdjustSec: 99999 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PATCH", url: "/api/plays/missing", headers: auth, payload: { vodOffsetAdjustSec: 1 } })).statusCode).toBe(404);
+  });
+
+  it("recheck answers 409 for a play without a stream", async () => {
+    const { app, now } = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });
+    await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload: pcmBody(1) });
+    const [play] = (await app.inject({ method: "GET", url: "/api/plays", headers: auth })).json<{ id: string }[]>();
+    expect((await app.inject({ method: "POST", url: `/api/plays/${play?.id ?? ""}/vod/recheck`, headers: auth })).statusCode).toBe(409);
+  });
+});
+

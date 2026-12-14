@@ -367,16 +367,19 @@ broadcast time.
 - `vodOffsetSec` is global (default −10 s), so the link lands just before the song starts;
 - `vodOffsetAdjustSec` is per entry, editable in the review UI.
 
-**Muted audio.** Get Videos returns `muted_segments` (`offset`, `duration`). If the link's
-target falls in a muted segment, the UI shows the link anyway, with a note ("this part of the
-VOD may be muted"). It is not treated as an error.
+**Muted audio.** Twitch mutes copyrighted music in VODs. Get Videos has a `muted_segments`
+field, but it is always `null` with an app access token, which is what this app uses
+(record 0022). Separately, many streamers send music only to the live stream and keep it out of
+the VOD (OBS's separate VOD audio track), which no API reports. So every VOD link carries a
+note that the music may be silent there; a silent target is never treated as an error.
 
 **Edge cases**
 - *Channel offline* (Get Streams returns nothing): matches are still recorded with channel and
   times. Elapsed time and VOD link are left empty, and the capture status shows "channel
   appears offline".
 - *VODs disabled or not public* (no matching archive): no link; the entry shows "no VOD
-  available". The lookup is retried a limited number of times, because the archive can appear
+  available". The archive normally exists while the stream is still live (checked against
+  the real API), but the lookup is retried a limited number of times, because the archive can appear
   after the stream starts.
 - *Stream ends mid-session*, or a *new stream* starts (the stream `id` changes): entries keep
   the stream `id` that was live when they were detected. A later stream never re-links them.
@@ -458,7 +461,7 @@ tab:
 - **List** of plays, newest first, filterable by status: *unconfirmed*, *pending review*,
   *approved*, *scrobbled*, *rejected/failed*.
 - Each row: artist, title, album, duration, estimated start (local time, with UTC on hover),
-  stream elapsed time, channel, VOD link (with muted note if relevant), confirmations count,
+  stream elapsed time, channel, VOD link (with the muted note), confirmations count,
   eligibility status and reason.
 - **Actions:** edit (artist, title, album, duration, start time, VOD offset), delete, approve,
   un-approve, "scrobble approved".
@@ -513,7 +516,7 @@ settings in SQLite (editable in the UI, including per-provider settings):
 
 - **Unit tests (TDD) for all pure logic:** implied start and start-time estimation,
   play grouping, confirmation and dedup, play closing, `playedSec`, Last.fm eligibility, api_sig
-  signing, stream elapsed time, VOD offset and URL formatting, muted-segment detection,
+  signing, stream elapsed time, VOD offset and URL formatting,
   back-off schedules.
 - **Provider system first, against the fake provider:**
   - loading from config;
@@ -546,8 +549,7 @@ settings in SQLite (editable in the UI, including per-provider settings):
 2. Is 44.1 kHz mono the best clip format for AudD, or does 16 kHz work as well (smaller)?
 3. Typical Twitch viewer latency, to calibrate `streamLatencySec` and `vodOffsetSec` against
    real VOD links.
-4. Twitch `muted_segments` offsets: seconds from VOD start? To be confirmed on a real muted
-   VOD.
+4. ~~Twitch `muted_segments` offsets~~: not available with an app access token (record 0022).
 5. Last.fm's exact limit on old scrobble timestamps.
 
 ## 13. Future: installing providers from inside the app

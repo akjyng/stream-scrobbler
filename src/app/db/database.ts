@@ -60,6 +60,21 @@ const MIGRATIONS: readonly string[] = [
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE metadata_cache (lookup_key TEXT PRIMARY KEY, duration_sec REAL, fetched_at INTEGER NOT NULL);
   `,
+  // 2: the Twitch stream each play was heard on, per-play VOD offset, and VOD lookups per stream
+  `
+  ALTER TABLE plays ADD COLUMN stream_id TEXT;
+  ALTER TABLE plays ADD COLUMN twitch_user_id TEXT;
+  ALTER TABLE plays ADD COLUMN stream_started_at INTEGER;
+  ALTER TABLE plays ADD COLUMN vod_offset_adjust_sec REAL NOT NULL DEFAULT 0;
+  CREATE TABLE vods (
+    stream_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    video_id TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'found', 'none')),
+    attempts INTEGER NOT NULL,
+    checked_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
