@@ -68,7 +68,9 @@ The page refreshes every few seconds while it's open.
 ```bash
 npm run build:extension      # builds extension/dist/chrome and extension/dist/firefox
 ```
-The first time you click the toolbar button, the options page opens. Enter the app address
+Clicking the toolbar button opens a small menu: the app's status and active provider, the
+current channel, **Start/Stop listening**, the latest result, and shortcuts to the review page
+and the side panel. The **⚙** button opens the extension's settings: enter the app address
 (default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
 click **Save and test**.
 
@@ -76,9 +78,9 @@ click **Save and test**.
 1. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick
    `extension/dist/firefox/manifest.json`. A temporary add-on stays loaded until Firefox
    closes.
-2. Open a Twitch channel, start the stream with sound on, and click the toolbar button.
-   Firefox asks for access to Twitch and the local app the first time: allow it, then click
-   the button again.
+2. Open a Twitch channel, start the stream with sound on, click the toolbar button and
+   **Start listening**. Firefox asks for access to Twitch and the local app the first time:
+   allow it, then click **Start listening** again.
 3. Keep the Twitch player unmuted: the Firefox version records the player's own audio, so a
    muted player gives silent clips. If the badge title says "click anywhere on the page",
    click the page once so Firefox allows audio processing.
@@ -86,16 +88,17 @@ click **Save and test**.
 **Chrome (116 or later)**
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose
    `extension/dist/chrome`.
-2. Open a Twitch channel and click the toolbar button.
+2. Open a Twitch channel, click the toolbar button and **Start listening**.
 
-Either way, the badge shows **ON** while it listens; hover over the button for the latest
-result, and click again to stop. Capture also stops when you close the tab, leave the channel
+Either way, the badge shows **ON** while it listens; the menu (or hovering over the button)
+shows the latest result, and **Stop listening** stops it. Capture also stops when you close the tab, leave the channel
 or reload the page. Clips go only to the local app, which decides which recognition provider
 (if any) gets them.
 
 **Review next to the stream:** the extension shows the review page in a side panel. In
 Firefox open it from **View → Sidebar → Livestream Scrobbler** (or the sidebar button); in
-Chrome open the side panel (the panel icon in the toolbar) and pick Livestream Scrobbler.
+Chrome open the side panel (the panel icon in the toolbar) and pick Livestream Scrobbler. The
+menu's **Show reviews beside the stream** opens it in either browser.
 
 Optional: set `SCROBBLER_EXTENSION_ID` in `.env` so the app accepts only your installation:
 the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in

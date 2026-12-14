@@ -10,7 +10,8 @@
     }
   },
   "action": {
-    "default_title": "Livestream Scrobbler: click to start listening to this tab"
+    "default_title": "Livestream Scrobbler",
+    "default_popup": "popup.html"
   },
   "background": {
     "scripts": [
