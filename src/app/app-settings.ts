@@ -33,3 +33,17 @@ export function loadAppSettings(repo: Pick<Repository, "getSetting">): AppSettin
   const stored = Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined));
   return { ...DEFAULT_APP_SETTINGS, ...stored };
 }
+
+/**
+ * Default daily cap for providers billed per request, so leaving capture running can't run up a
+ * bill unnoticed (about 50 minutes of listening at a 30-second interval). Raise it in settings.
+ */
+export const DEFAULT_PER_REQUEST_DAILY_CAP = 100;
+
+export function dailyCapFor(
+  settings: Pick<AppSettings, "providerDailyCaps">,
+  providerId: string,
+  billing: "free" | "quota" | "per-request" | undefined,
+): number | undefined {
+  return settings.providerDailyCaps[providerId] ?? (billing === "per-request" ? DEFAULT_PER_REQUEST_DAILY_CAP : undefined);
+}

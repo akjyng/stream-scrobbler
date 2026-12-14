@@ -25,3 +25,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0017 | [Bundled provider: AudD (AcoustID assessed)](0017-bundled-provider-audd.md) | Accepted |
 | 0018 | [Metadata lookup stays internal, not pluggable](0018-metadata-lookup-internal.md) | Accepted |
 | 0019 | [Repository layout: npm workspaces](0019-npm-workspaces.md) | Accepted |
+| 0020 | [Default daily cap for providers billed per request](0020-default-daily-cap.md) | Accepted |

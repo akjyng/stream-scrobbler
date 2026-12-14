@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../../src/app/db/database.js";
 import { Repository } from "../../src/app/db/repository.js";
-import { DEFAULT_APP_SETTINGS, loadAppSettings } from "../../src/app/app-settings.js";
+import { DEFAULT_APP_SETTINGS, DEFAULT_PER_REQUEST_DAILY_CAP, dailyCapFor, loadAppSettings } from "../../src/app/app-settings.js";
 import { loadConfig, originChecker } from "../../src/app/config.js";
 
 describe("loadConfig", () => {
@@ -55,5 +55,21 @@ describe("loadAppSettings", () => {
     const repo = new Repository(openDatabase(":memory:"));
     repo.setSetting("app", { captureIntervalSec: -5 });
     expect(loadAppSettings(repo)).toEqual(DEFAULT_APP_SETTINGS);
+  });
+});
+
+describe("dailyCapFor", () => {
+  it("uses the user's cap when set, including 0", () => {
+    expect(dailyCapFor({ ...DEFAULT_APP_SETTINGS, providerDailyCaps: { audd: 500 } }, "audd", "per-request")).toBe(500);
+    expect(dailyCapFor({ ...DEFAULT_APP_SETTINGS, providerDailyCaps: { audd: 0 } }, "audd", "per-request")).toBe(0);
+  });
+  it("defaults to a conservative cap for providers that bill per request", () => {
+    expect(dailyCapFor(DEFAULT_APP_SETTINGS, "audd", "per-request")).toBe(DEFAULT_PER_REQUEST_DAILY_CAP);
+    expect(DEFAULT_PER_REQUEST_DAILY_CAP).toBe(100);
+  });
+  it("has no default cap for free or quota providers", () => {
+    expect(dailyCapFor(DEFAULT_APP_SETTINGS, "x", "free")).toBeUndefined();
+    expect(dailyCapFor(DEFAULT_APP_SETTINGS, "x", "quota")).toBeUndefined();
+    expect(dailyCapFor(DEFAULT_APP_SETTINGS, "x", undefined)).toBeUndefined();
   });
 });

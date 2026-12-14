@@ -411,7 +411,9 @@ is not.
   - Never call more often than `minIntervalSec`.
   - Stop at `maxPerHour`/`maxPerDay`, or at your own daily cap for that provider if lower.
     The daily cap is a core setting kept per provider, so every provider gets one without
-    declaring it. Hourly and daily windows are rolling (last 60 minutes, last 24 hours).
+    declaring it. Providers with `billing: "per-request"` get a default daily cap of 100
+    until you set your own (record 0020); others have none by default. Hourly and daily
+    windows are rolling (last 60 minutes, last 24 hours).
   - The capture interval is never shorter than the clip length (no overlapping clips).
   - A clip arriving early is dropped, not queued.
   - Clips are never retried: a stale clip is worth little, and the next one is coming.

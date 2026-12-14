@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { VERSION } from "../index.js";
-import { loadAppSettings } from "./app-settings.js";
+import { dailyCapFor, loadAppSettings } from "./app-settings.js";
 import { originChecker, type AppConfig } from "./config.js";
 import { openDatabase } from "./db/database.js";
 import { Repository } from "./db/repository.js";
@@ -76,6 +76,8 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     if (l.status === "failed") deps.log?.("warn", `provider ${l.packageName}: ${l.error}`);
   }
 
+  const billing = new Map(loaded.flatMap((l) => (l.status === "loaded" ? [[l.provider.manifest.id, l.provider.manifest.limits.billing] as const] : [])));
+
   const host = new ProviderHost({
     loaded,
     active: providerConfig.active,
@@ -87,7 +89,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
       const s = loadAppSettings(repo);
       return s.clipLengthSec === undefined ? { captureIntervalSec: s.captureIntervalSec } : { captureIntervalSec: s.captureIntervalSec, clipLengthSec: s.clipLengthSec };
     },
-    userDailyCap: (id) => loadAppSettings(repo).providerDailyCaps[id],
+    userDailyCap: (id) => dailyCapFor(loadAppSettings(repo), id, billing.get(id)),
     onActiveChange: (active) => {
       providerConfig = { ...providerConfig, active };
       writeFileSync(configPath, serializeProviderConfig(providerConfig));
