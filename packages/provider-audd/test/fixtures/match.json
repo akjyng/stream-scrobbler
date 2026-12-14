@@ -1,0 +1,14 @@
+{
+  "status": "success",
+  "result": {
+    "artist": "Imagine Dragons",
+    "title": "Warriors",
+    "album": "Warriors",
+    "release_date": "2014-09-18",
+    "label": "KIDinaKORNER/Interscope Records",
+    "timecode": "00:31",
+    "song_link": "https://lis.tn/Warriors",
+    "apple_music": { "name": "Warriors", "artistName": "Imagine Dragons", "durationInMillis": 170799, "isrc": "USUM71414137", "url": "https://music.apple.com/example" },
+    "spotify": { "name": "Warriors", "duration_ms": 170066, "id": "1lgN0A2Vki2FTON5PYq42m", "external_ids": { "isrc": "USUM71414137" }, "external_urls": { "spotify": "https://open.spotify.com/track/example" } }
+  }
+}

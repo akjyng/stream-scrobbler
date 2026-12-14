@@ -29,6 +29,7 @@
     "tests",
     "packages/*/src",
     "packages/*/test",
+    "packages/*/test-live",
     "*.config.ts"
   ]
 }
