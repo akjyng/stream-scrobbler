@@ -5,6 +5,12 @@ import type { Repository } from "./db/repository.js";
 
 export interface AppSettings extends PlaySettings {
   readonly captureIntervalSec: number;
+  /** Viewer latency: how far behind the broadcast you hear the stream (SPEC §5). */
+  readonly streamLatencySec: number;
+  /** Added to every VOD position; negative lands just before the song. */
+  readonly vodOffsetSec: number;
+  /** How often to re-check which stream a channel is broadcasting. */
+  readonly streamRefreshSec: number;
   readonly clipLengthSec?: number;
   /** User daily caps per provider id (SPEC §7). */
   readonly providerDailyCaps: Readonly<Record<string, number>>;
@@ -15,6 +21,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   minConfirmations: 2,
   startToleranceSec: 10,
   playGapSec: 90,
+  streamLatencySec: 5,
+  vodOffsetSec: -10,
+  streamRefreshSec: 120,
   providerDailyCaps: {},
 };
 
@@ -24,6 +33,9 @@ export const appSettingsSchema = z.strictObject({
   minConfirmations: z.number().int().min(1).max(10).optional(),
   startToleranceSec: z.number().min(1).max(120).optional(),
   playGapSec: z.number().min(10).max(3600).optional(),
+  streamLatencySec: z.number().min(0).max(120).optional(),
+  vodOffsetSec: z.number().min(-600).max(600).optional(),
+  streamRefreshSec: z.number().min(30).max(3600).optional(),
   providerDailyCaps: z.record(z.string(), z.number().int().min(0)).optional(),
 });
 

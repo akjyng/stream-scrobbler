@@ -16,6 +16,9 @@ import { ProviderHost } from "./providers/host.js";
 import { loadProviders } from "./providers/loader.js";
 import type { Env } from "./providers/settings.js";
 import { buildServer } from "./server.js";
+import { HelixClient } from "./twitch/helix.js";
+import { StreamTracker } from "./twitch/streams.js";
+import { VodResolver } from "./twitch/vods.js";
 
 export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { providers: ["@stream-scrobbler/provider-audd"], active: null };
 const TICK_MS = 15_000;
@@ -97,9 +100,20 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.log && { log: deps.log }),
   });
 
+  const twitchId = deps.env.TWITCH_CLIENT_ID?.trim() ?? "";
+  const twitchSecret = deps.env.TWITCH_CLIENT_SECRET?.trim() ?? "";
+  // Unset, empty or still the .env.example placeholder ("your-…") means not configured.
+  const twitchConfigured = [twitchId, twitchSecret].every((v) => v !== "" && !v.startsWith("your-"));
+  const helix = twitchConfigured ? new HelixClient({ clientId: twitchId, clientSecret: twitchSecret, fetch: deps.fetch }) : undefined;
+  if (!helix) deps.log?.("info", "Twitch is not configured: plays get no stream times or VOD links");
+  const streams = new StreamTracker(helix, { refreshSec: () => loadAppSettings(repo).streamRefreshSec });
+  const vods = helix ? new VodResolver(helix, repo, deps.log ? { log: deps.log } : {}) : undefined;
+
   const pipeline = new RecognitionPipeline({
     repo,
     host,
+    streams,
+    ...(vods && { vods }),
     durations: new DurationLookup([new ItunesSource(deps.fetch)], repo),
     playSettings: () => loadAppSettings(repo),
     ...(deps.log && { log: deps.log }),
@@ -113,10 +127,12 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     pairingToken,
     isAllowedOrigin: (origin) => originChecker({ port: boundPort, extensionId: config.extensionId })(origin),
     version: VERSION,
+    ...(vods && { vods }),
   });
 
   const timer = setInterval(() => {
     pipeline.tick().catch((e: unknown) => deps.log?.("error", `tick failed: ${e instanceof Error ? e.message : String(e)}`));
+    vods?.tick().catch((e: unknown) => deps.log?.("error", `VOD tick failed: ${e instanceof Error ? e.message : String(e)}`));
   }, TICK_MS);
   timer.unref();
 

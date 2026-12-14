@@ -125,3 +125,47 @@ describe("Repository: metadata cache", () => {
     expect(r.getCachedDuration("none")).toEqual({ fetchedAt: T0 });
   });
 });
+
+describe("Repository: stream timing and VODs", () => {
+  const stream = { id: "s1", userId: "u1", login: "chan", startedAt: T0 - 3_600_000 };
+  const timing = { streamLatencySec: 5, vodOffsetSec: -10 };
+
+  it("stores the stream a play was heard on, and keeps the first one", () => {
+    const r = repo();
+    r.upsertPlay(play(), { channel: "chan", stream });
+    r.upsertPlay(play(), { channel: "chan", stream: { ...stream, id: "s2" } });
+    expect(r.listPlays({}, timing)[0]).toMatchObject({ streamId: "s1", streamStartedAt: T0 - 3_600_000 });
+  });
+
+  it("derives elapsed time and the VOD link once the VOD is found", () => {
+    const r = repo();
+    r.upsertPlay(play(), { channel: "chan", stream });
+    expect(r.listPlays({}, timing)[0]).toMatchObject({ streamElapsedSec: 3595, vod: { status: "pending" } });
+    r.setVod({ streamId: "s1", userId: "u1", videoId: "v9", status: "found", attempts: 1, checkedAt: T0 });
+    // start T0+500 ms → 3600.5 s after stream start, minus 5 s latency → 3595 s; −10 s offset → 3585 s
+    expect(r.listPlays({}, timing)[0]?.vod).toEqual({
+      status: "found", videoId: "v9", timestampSec: 3585, url: "https://www.twitch.tv/videos/v9?t=59m45s",
+      note: "Twitch may have muted copyrighted music in this VOD, so this part can be silent.",
+    });
+  });
+
+  it("applies the per-play offset adjustment", () => {
+    const r = repo();
+    r.upsertPlay(play(), { channel: "chan", stream });
+    r.setVod({ streamId: "s1", userId: "u1", videoId: "v9", status: "found", attempts: 1, checkedAt: T0 });
+    expect(r.setVodOffsetAdjust("play-1", 30)).toBe(true);
+    expect(r.listPlays({}, timing)[0]).toMatchObject({ vodOffsetAdjustSec: 30, vod: { timestampSec: 3615 } });
+    expect(r.setVodOffsetAdjust("nope", 1)).toBe(false);
+  });
+
+  it("reports no VOD when none exists, and nothing when the stream is unknown", () => {
+    const r = repo();
+    r.upsertPlay(play(), { channel: "chan", stream });
+    r.upsertPlay(play({ id: "play-2" }), { channel: "chan" });
+    r.setVod({ streamId: "s1", userId: "u1", status: "none", attempts: 6, checkedAt: T0 });
+    const [a, b] = [r.getPlay("play-1", timing), r.getPlay("play-2", timing)];
+    expect(a?.vod).toEqual({ status: "none" });
+    expect(b).toMatchObject({ streamId: null, streamElapsedSec: null, vod: null });
+  });
+});
+

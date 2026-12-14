@@ -20,6 +20,8 @@ export interface ServerDeps {
   readonly isAllowedOrigin: (origin: string) => boolean;
   readonly version: string;
   readonly now?: () => number;
+  /** VOD lookups; absent when Twitch isn't configured. */
+  readonly vods?: { recheck(streamId: string): Promise<unknown> };
 }
 
 const MAX_CLIP_BYTES = 16 * 1024 * 1024;
@@ -39,6 +41,7 @@ const playsQuery = z.object({
 });
 
 const activeBody = z.object({ id: z.string().min(1).nullable() });
+const playPatchBody = z.strictObject({ vodOffsetAdjustSec: z.number().min(-3600).max(3600) });
 const settingsBody = z.record(z.string(), z.unknown());
 
 function digest(s: string): Buffer {
@@ -124,10 +127,29 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get("/api/plays", (req, reply) => {
     const q = playsQuery.safeParse(req.query);
     if (!q.success) return badRequest(reply, zodMessage(q.error));
-    return repo.listPlays({
-      ...(q.data.filter !== undefined && { filter: q.data.filter }),
-      ...(q.data.limit !== undefined && { limit: q.data.limit }),
-    });
+    return repo.listPlays(
+      {
+        ...(q.data.filter !== undefined && { filter: q.data.filter }),
+        ...(q.data.limit !== undefined && { limit: q.data.limit }),
+      },
+      loadAppSettings(repo),
+    );
+  });
+
+  app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {
+    const b = playPatchBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    if (!repo.setVodOffsetAdjust(req.params.id, b.data.vodOffsetAdjustSec)) return reply.code(404).send({ error: "no such play" });
+    return repo.getPlay(req.params.id, loadAppSettings(repo));
+  });
+
+  app.post<{ Params: { id: string } }>("/api/plays/:id/vod/recheck", async (req, reply) => {
+    const play = repo.getPlay(req.params.id);
+    if (!play) return reply.code(404).send({ error: "no such play" });
+    if (play.streamId === null) return reply.code(409).send({ error: "this play has no Twitch stream, so there is no VOD to look for" });
+    if (!deps.vods) return reply.code(409).send({ error: "Twitch is not configured (TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET)" });
+    await deps.vods.recheck(play.streamId);
+    return repo.getPlay(req.params.id, loadAppSettings(repo));
   });
 
   app.get("/api/settings", () => loadAppSettings(repo));

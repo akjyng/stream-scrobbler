@@ -27,7 +27,7 @@ export function statusText(verdict: ClipVerdict): string {
   switch (verdict.kind) {
     case "ok":
       if (verdict.outcome === "match") return `heard ${verdict.label ?? "a match"}`;
-      if (verdict.outcome === "no-match") return "listening (no match in the last clip)";
+      if (verdict.outcome === "no-match") return `listening (no match in the last clip${verdict.label === undefined ? "" : `; ${verdict.label}`})`;
       return `provider error: ${verdict.label ?? "unknown"}`;
     case "wait":
       return `waiting: ${verdict.detail}`;
