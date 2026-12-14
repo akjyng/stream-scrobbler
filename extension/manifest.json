@@ -4,9 +4,27 @@
   "version": "0.1.0",
   "description": "Captures short audio clips from a Twitch tab and sends them to your local Livestream Scrobbler app for song recognition.",
   "minimum_chrome_version": "116",
-  "action": { "default_title": "Livestream Scrobbler: click to start listening to this tab" },
-  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Livestream Scrobbler: click to start listening to this tab"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "options_page": "options.html",
-  "permissions": ["tabCapture", "offscreen", "storage", "activeTab"],
-  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*", "https://*.twitch.tv/*"]
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "activeTab",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*.twitch.tv/*"
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
 }

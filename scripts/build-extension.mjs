@@ -11,12 +11,12 @@ async function chrome() {
   mkdirSync(out, { recursive: true });
   await build({
     ...common,
-    entryPoints: ["background", "offscreen", "options", "capture-worklet"].map((n) => `extension/src/${n}.ts`),
+    entryPoints: ["background", "offscreen", "options", "sidepanel", "capture-worklet"].map((n) => `extension/src/${n}.ts`),
     outdir: out,
     format: "esm",
     target: "chrome116",
   });
-  for (const f of ["manifest.json", "offscreen.html", "options.html"]) cpSync(`extension/${f}`, `${out}/${f}`);
+  for (const f of ["manifest.json", "offscreen.html", "options.html", "sidepanel.html"]) cpSync(`extension/${f}`, `${out}/${f}`);
   console.log(`Chrome extension built in ${out}`);
 }
 
@@ -31,9 +31,9 @@ async function firefox() {
     format: "iife",
     target: "firefox128",
   });
-  await build({ ...common, entryPoints: ["extension/src/options.ts"], outdir: out, format: "esm", target: "firefox128" });
+  await build({ ...common, entryPoints: ["extension/src/options.ts", "extension/src/sidepanel.ts"], outdir: out, format: "esm", target: "firefox128" });
   cpSync("extension/manifest.firefox.json", `${out}/manifest.json`);
-  cpSync("extension/options.html", `${out}/options.html`);
+  for (const f of ["options.html", "sidepanel.html"]) cpSync(`extension/${f}`, `${out}/${f}`);
   console.log(`Firefox extension built in ${out}`);
 }
 
