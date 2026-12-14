@@ -77,7 +77,7 @@ The repository is an npm workspace:
 
 | Package | Role |
 |---|---|
-| `@stream-scrobbler/provider-api` | The stable provider contract: TypeScript types, the API version constant, no runtime dependencies. The only thing a provider needs to depend on. |
+| `@stream-scrobbler/provider-api` | The stable provider contract: TypeScript types, the API version constant, and dependency-free validators for manifests and results (used by the host, the test kit and providers alike). No runtime dependencies. The only thing a provider needs to depend on. |
 | `@stream-scrobbler/provider-testkit` | A conformance test suite and audio helpers for provider authors (dev dependency only). |
 | `@stream-scrobbler/provider-fake` | A scriptable provider for tests and demos. It recognises nothing real. |
 | `@stream-scrobbler/provider-audd` | The bundled, legitimate provider (AudD, §3.5). |
@@ -212,7 +212,9 @@ Rules of the contract:
 - **Versioning.** `apiVersion` is an integer. Additive, optional changes keep the number;
   anything breaking increments it. The host lists the API versions it supports and refuses
   others with a clear message. `provider-api` follows semver aligned with that number.
-- `provider-api` has no runtime dependencies, so depending on it costs a provider nothing.
+- `provider-api` has no runtime dependencies, so depending on it costs a provider nothing. It
+  exports `validateManifest` and `validateResult`, which the host applies to every provider and
+  every result. A result that fails validation is treated as an `unavailable` error.
 
 ### 3.3 Capture parameters
 The host combines the active provider's manifest with your settings:

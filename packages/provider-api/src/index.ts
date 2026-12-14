@@ -6,8 +6,9 @@
  * PCM clips in the format the manifest asks for. The provider does its own encoding or
  * fingerprinting and returns a {@link RecognitionResult}.
  *
- * This package has no runtime dependencies beyond the version constant and one identity
- * helper, so depending on it costs a provider nothing.
+ * This package has no runtime dependencies. Its only runtime code is the version constant,
+ * an identity helper and the dependency-free validators the host also uses, so depending on
+ * it costs a provider nothing.
  *
  * Versioning: additive, optional changes keep {@link PROVIDER_API_VERSION}; anything that
  * breaks existing providers or hosts increments it. The package's major version matches it.
@@ -174,3 +175,5 @@ export interface RecognisedTrack {
 export function defineProvider(provider: RecognitionProvider): RecognitionProvider {
   return provider;
 }
+
+export { validateManifest, validateResult, type ValidationProblem } from "./validate.js";
