@@ -1,6 +1,6 @@
 # 0015 — Recognition providers as plugins behind a versioned interface
 
-**Status:** Accepted. Supersedes [0014](0014-shazam-unofficial-recognition.md).
+**Status:** Accepted. Supersedes [0014](0014-unofficial-recognition-endpoint.md).
 
 ## Context
 Every recognition service has trade-offs in cost, limits, accuracy and terms. Some users will

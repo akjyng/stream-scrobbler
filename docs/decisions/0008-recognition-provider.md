@@ -1,6 +1,6 @@
 # 0008 — Recognition via AudD's per-clip endpoint, behind a provider interface
 
-**Status:** Superseded by [0014](0014-shazam-unofficial-recognition.md)
+**Status:** Superseded by [0014](0014-unofficial-recognition-endpoint.md)
 
 ## Context
 Recognition needs a large fingerprint catalogue, which only a service can provide.
@@ -10,8 +10,9 @@ Recognition needs a large fingerprint catalogue, which only a service can provid
   and then pay per request. Returns `timecode` (position in the song), which is needed to
   estimate start times.
 - **ACRCloud**: similar capability; HMAC-signed requests; free access is a trial or limited tier.
-- **Shazam**: no official web API. ShazamKit is an Apple-platform/Android SDK. Free
-  libraries use a reverse-engineered private API.
+- **An unofficial endpoint** of a consumer music-recognition app: no official web API; the
+  official SDK only works inside native mobile/desktop apps. Free libraries use a
+  reverse-engineered private API.
 
 ## Decision
 AudD's standard endpoint behind a `Recogniser` interface (`recognise(clip) → match | none`).
