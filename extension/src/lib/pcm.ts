@@ -39,3 +39,21 @@ export function interleave(channels: readonly Float32Array[]): Float32Array {
   }
   return out;
 }
+
+/** Root-mean-square level over all channels, 0 (silence) to 1 (full scale). */
+export function rmsLevel(channels: readonly Float32Array[]): number {
+  let sum = 0;
+  let n = 0;
+  for (const c of channels) {
+    for (const s of c) sum += s * s;
+    n += c.length;
+  }
+  return n === 0 ? 0 : Math.sqrt(sum / n);
+}
+
+/** Below -60 dBFS RMS: a muted player, an ad break on another element, or a stalled stream. */
+export const SILENCE_RMS = 0.001;
+
+export function isSilent(channels: readonly Float32Array[]): boolean {
+  return rmsLevel(channels) < SILENCE_RMS;
+}

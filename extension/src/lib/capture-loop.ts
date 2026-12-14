@@ -2,6 +2,7 @@
  * The capture loop shared by every browser: ask the app for the capture format, record one clip,
  * convert it, upload it, and decide when to go again. Browser-specific parts are injected.
  */
+import { isSilent } from "./pcm.js";
 import { nextCaptureDelayMs, type CaptureConfig, type ClipVerdict, type PcmClip } from "./upload.js";
 
 export type { CaptureConfig } from "./upload.js";
@@ -78,6 +79,13 @@ export class CaptureLoop {
     }
     const recorded = await this.deps.record(config.clipLengthSec);
     if (gen !== this.generation) return;
+    if (isSilent(recorded.channels)) {
+      // Not worth a recognition request (and providers reject it): wait for the next clip.
+      this.deps.status("the captured audio is silent (player muted, ad break or loading?): not sending it");
+      this.failures = 0;
+      this.schedule(gen, nextCaptureDelayMs({ kind: "ok", outcome: "no-match" }, { intervalSec: config.captureIntervalSec, clipLengthSec: config.clipLengthSec, now: this.deps.now(), failures: 0 }));
+      return;
+    }
     const pcm = await this.deps.convert(recorded.channels, recorded.sampleRate, config);
     if (gen !== this.generation) return;
     const verdict = await this.deps.upload({

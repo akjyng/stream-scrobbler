@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { channelFromUrl } from "../../../extension/src/lib/channel.js";
-import { floatToInt16, interleave, takeFrames } from "../../../extension/src/lib/pcm.js";
+import { floatToInt16, interleave, isSilent, rmsLevel, takeFrames } from "../../../extension/src/lib/pcm.js";
 import { buildClipRequest, interpretClipResponse, nextCaptureDelayMs } from "../../../extension/src/lib/upload.js";
 
 describe("channelFromUrl", () => {
@@ -105,5 +105,17 @@ describe("interleave", () => {
     expect(Array.from(interleave([new Float32Array([1, 2]), new Float32Array([3, 4])]))).toEqual([1, 3, 2, 4]);
     const mono = new Float32Array([1, 2]);
     expect(interleave([mono])).toBe(mono);
+  });
+});
+
+describe("rmsLevel / isSilent", () => {
+  it("measures the RMS level over all channels", () => {
+    expect(rmsLevel([new Float32Array([0.5, -0.5]), new Float32Array([0.5, -0.5])])).toBeCloseTo(0.5);
+    expect(rmsLevel([])).toBe(0);
+  });
+  it("treats digital silence and very quiet audio (below -60 dBFS) as silent", () => {
+    expect(isSilent([new Float32Array(1000)])).toBe(true);
+    expect(isSilent([new Float32Array(1000).fill(0.0005)])).toBe(true);
+    expect(isSilent([new Float32Array(1000).fill(0.01)])).toBe(false);
   });
 });

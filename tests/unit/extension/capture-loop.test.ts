@@ -5,7 +5,7 @@ import { fetchCaptureConfig, uploadClip } from "../../../extension/src/lib/uploa
 
 const CONFIG: CaptureConfig = { sampleRate: 16000, channels: 1, clipLengthSec: 10, captureIntervalSec: 30 };
 
-function harness(opts: { configs?: (CaptureConfig | ClipVerdict)[]; verdicts?: ClipVerdict[] } = {}) {
+function harness(opts: { configs?: (CaptureConfig | ClipVerdict)[]; verdicts?: ClipVerdict[]; silent?: boolean[] } = {}) {
   let now = 1_000_000;
   const timers: { at: number; fn: () => void; id: number }[] = [];
   let nextId = 0;
@@ -21,7 +21,8 @@ function harness(opts: { configs?: (CaptureConfig | ClipVerdict)[]; verdicts?: C
       records.push(seconds);
       const startedAt = now;
       now += seconds * 1000;
-      return Promise.resolve({ channels: [new Float32Array(48000 * seconds)], sampleRate: 48000, startedAt });
+      const quiet = opts.silent?.[Math.min(records.length - 1, opts.silent.length - 1)] ?? false;
+      return Promise.resolve({ channels: [new Float32Array(48000 * seconds).fill(quiet ? 0 : 0.1)], sampleRate: 48000, startedAt });
     },
     convert: (channels, fromRate, config) => Promise.resolve(new Int16Array(Math.round(((channels[0]?.length ?? 0) * config.sampleRate) / fromRate))),
     upload: (clip) => {
@@ -110,6 +111,17 @@ describe("CaptureLoop", () => {
     await h.advanceTo(20_000);
     await h.advanceTo(20_000);
     expect(h.statuses).toEqual(["heard A – T (unconfirmed)", "provider error: transient: blip", "waiting: paused: quota"]);
+  });
+
+  it("doesn't upload a silent clip, says why, and tries again after the normal interval", async () => {
+    const h = harness({ silent: [true, false] });
+    h.loop.start();
+    await h.advanceTo(0);
+    expect(h.uploads).toHaveLength(0);
+    expect(h.statuses.at(-1)).toMatch(/silent/);
+    expect(h.timers[0]?.at).toBe(h.now() + 20_000);
+    await h.advanceTo(20_000);
+    expect(h.uploads).toHaveLength(1);
   });
 
   it("stop() cancels the next clip and discards a clip still being recorded", async () => {
