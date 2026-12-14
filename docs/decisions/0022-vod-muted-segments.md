@@ -15,8 +15,12 @@ because it only reads public data and needs no login.
 3. Detect muting by fetching VOD audio: heavy and fragile.
 
 ## Decision
-Option 1. Every VOD link carries the note "Twitch may have muted copyrighted music in this VOD,
-so this part can be silent." A muted section is never an error.
+Option 1. Every VOD link carries a note that the music may be silent there. A muted section
+is never an error.
+
+Precise muted segments would not cover everything anyway: many streamers keep music out of
+their VODs entirely by sending it only on the live audio track (OBS's separate VOD track).
+A real live run showed exactly this, and nothing in the API reports it.
 
 ## Rationale
 The goal is that a link landing on a muted section doesn't confuse you, and a general note

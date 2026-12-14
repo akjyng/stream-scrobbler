@@ -66,7 +66,7 @@ export interface StreamTimingSettings {
 const DEFAULT_TIMING: StreamTimingSettings = { streamLatencySec: 5, vodOffsetSec: -10 };
 
 /** Helix can't tell an app which parts of a VOD are muted, so every link carries this note. */
-export const MUTED_NOTE = "Twitch may have muted copyrighted music in this VOD, so this part can be silent.";
+export const MUTED_NOTE = "The music may be silent in this VOD: Twitch mutes copyrighted songs, and many streamers keep music out of their VODs.";
 
 export interface VodRecord {
   readonly streamId: string;

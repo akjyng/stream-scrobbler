@@ -369,8 +369,9 @@ broadcast time.
 
 **Muted audio.** Twitch mutes copyrighted music in VODs. Get Videos has a `muted_segments`
 field, but it is always `null` with an app access token, which is what this app uses
-(record 0022). So every VOD link carries a note that Twitch may have muted that part; a muted
-target is never treated as an error.
+(record 0022). Separately, many streamers send music only to the live stream and keep it out of
+the VOD (OBS's separate VOD audio track), which no API reports. So every VOD link carries a
+note that the music may be silent there; a silent target is never treated as an error.
 
 **Edge cases**
 - *Channel offline* (Get Streams returns nothing): matches are still recorded with channel and

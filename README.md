@@ -79,8 +79,9 @@ the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
 With `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env` (create an application at
 https://dev.twitch.tv/console/apps, client type *Confidential*), each play records the
 Twitch stream it was heard on, how far into the broadcast the song started, and a link to
-that moment in the channel's VOD (when the channel keeps VODs). Twitch often mutes copyrighted
-music in VODs, so a link can land on a silent section.
+that moment in the channel's VOD (when the channel keeps VODs). The music is often silent in
+VODs: Twitch mutes copyrighted songs, and many streamers keep music out of their VODs entirely
+(a separate VOD audio track in OBS). The link still lands at the right moment of the broadcast.
 
 The link aims 10 seconds before the song (`vodOffsetSec`, after subtracting
 `streamLatencySec`, 5 s by default). Change either with `PUT /api/settings`, or shift one play's

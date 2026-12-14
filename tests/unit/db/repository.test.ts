@@ -145,7 +145,7 @@ describe("Repository: stream timing and VODs", () => {
     // start T0+500 ms → 3600.5 s after stream start, minus 5 s latency → 3595 s; −10 s offset → 3585 s
     expect(r.listPlays({}, timing)[0]?.vod).toEqual({
       status: "found", videoId: "v9", timestampSec: 3585, url: "https://www.twitch.tv/videos/v9?t=59m45s",
-      note: "Twitch may have muted copyrighted music in this VOD, so this part can be silent.",
+      note: "The music may be silent in this VOD: Twitch mutes copyrighted songs, and many streamers keep music out of their VODs.",
     });
   });
 
