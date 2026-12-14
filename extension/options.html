@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Livestream Scrobbler options</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input { width: 100%; padding: .4rem; box-sizing: border-box; font: inherit; }
+    button { margin-top: 1rem; padding: .4rem 1rem; font: inherit; }
+    .ok { color: #1d6b2f; } .bad { color: #a32020; }
+    small { color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Livestream Scrobbler</h1>
+  <p>Connect the extension to the local app. Start the app with <code>npm start</code>; it prints the pairing token.</p>
+  <form id="form">
+    <label for="appUrl">App address</label>
+    <input id="appUrl" type="url" placeholder="http://127.0.0.1:8790">
+    <label for="token">Pairing token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <small>Stored only in this browser profile.</small><br>
+    <button type="submit">Save and test</button>
+  </form>
+  <p id="result" role="status"></p>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

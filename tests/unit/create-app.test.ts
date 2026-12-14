@@ -1,0 +1,62 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createApp, type App } from "../../src/app/create-app.js";
+
+let dir: string;
+let apps: App[] = [];
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "scrobbler-app-")); });
+afterEach(async () => {
+  for (const a of apps) await a.close();
+  apps = [];
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function start(env: Record<string, string> = {}): Promise<App> {
+  const app = await createApp({ port: 0, dataDir: dir, dbPath: join(dir, "scrobbler.db"), extensionId: undefined }, { env, fetch: () => Promise.reject(new Error("offline")) });
+  apps.push(app);
+  return app;
+}
+
+describe("createApp", () => {
+  it("creates the provider directory, a default provider config and a pairing token", async () => {
+    const app = await start();
+    expect(JSON.parse(await readFile(join(dir, "providers.json"), "utf8"))).toEqual({ providers: ["@stream-scrobbler/provider-audd"], active: null });
+    expect(JSON.parse(await readFile(join(dir, "providers", "package.json"), "utf8"))).toMatchObject({ private: true });
+    expect(app.pairingToken).toMatch(/^[A-Za-z0-9_-]{32,}$/);
+  });
+
+  it("keeps the pairing token across restarts", async () => {
+    const first = await start();
+    await first.close();
+    apps = [];
+    const second = await start();
+    expect(second.pairingToken).toBe(first.pairingToken);
+  });
+
+  it("loads providers listed in the config and activates the configured one", async () => {
+    await writeFile(join(dir, "providers.json"), JSON.stringify({ providers: ["@stream-scrobbler/provider-fake"], active: "fake" }));
+    const app = await start();
+    expect(app.host.status()).toMatchObject({ active: "fake", state: "ready" });
+  });
+
+  it("saves the active provider back to the config file when it changes", async () => {
+    await writeFile(join(dir, "providers.json"), JSON.stringify({ providers: ["@stream-scrobbler/provider-fake"], active: "fake" }));
+    const app = await start();
+    await app.host.setActive(null);
+    expect(JSON.parse(await readFile(join(dir, "providers.json"), "utf8"))).toEqual({ providers: ["@stream-scrobbler/provider-fake"], active: null });
+  });
+
+  it("refuses to start with an invalid provider config, naming the file", async () => {
+    await writeFile(join(dir, "providers.json"), '{"providers": ["/abs/path"]}');
+    await expect(start()).rejects.toThrow(/providers\.json/);
+  });
+
+  it("serves the API on the given port", async () => {
+    const app = await start();
+    const address = await app.listen();
+    const res = await fetch(`${address}/api/health`);
+    expect(res.status).toBe(200);
+  });
+});

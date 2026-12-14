@@ -1,0 +1,208 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createFakeProvider, type FakeProviderOptions } from "@stream-scrobbler/provider-fake";
+import { openDatabase } from "../../src/app/db/database.js";
+import { Repository } from "../../src/app/db/repository.js";
+import { RecognitionPipeline } from "../../src/app/pipeline.js";
+import { ProviderHost } from "../../src/app/providers/host.js";
+import { buildServer } from "../../src/app/server.js";
+import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
+import { loadAppSettings } from "../../src/app/app-settings.js";
+
+const TOKEN = "test-pairing-token";
+const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+let close: (() => Promise<void>) | undefined;
+afterEach(async () => { await close?.(); });
+
+async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null = "fake") {
+  const now = Date.now();
+  const repo = new Repository(openDatabase(":memory:"));
+  const fake = createFakeProvider({
+    ...fakeOpts,
+    manifest: { settings: [{ key: "apiToken", label: "Token", required: false, type: "secret" }], ...fakeOpts.manifest },
+  });
+  const host = new ProviderHost({
+    loaded: [
+      { status: "loaded", packageName: "@stream-scrobbler/provider-fake", source: "bundled", provider: fake },
+      { status: "failed", packageName: "broken", error: "failed to load: x" },
+    ],
+    active, settingsStore: repo.providerSettings, usageStore: repo.usageStore, env: {},
+    fetch: () => Promise.reject(new Error("offline")),
+    capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => undefined,
+  });
+  const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
+  const app = await buildServer({ repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test" });
+  close = () => app.close();
+  return { app, repo, host, fake, now };
+}
+
+const auth = { "x-scrobbler-token": TOKEN };
+
+function pcmBody(seconds: number, rate = 16000, channels = 1): Buffer {
+  return Buffer.alloc(seconds * rate * channels * 2);
+}
+function clipHeaders(now: number, extra: Record<string, string> = {}) {
+  return { ...auth, "content-type": "application/octet-stream", "x-captured-at": String(now), "x-sample-rate": "16000", "x-channels": "1", "x-channel": "somechannel", ...extra };
+}
+
+describe("server: access control", () => {
+  it("serves health without a token", async () => {
+    const { app } = await setup();
+    const r = await app.inject({ method: "GET", url: "/api/health" });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ ok: true, version: "test" });
+  });
+
+  it("requires the pairing token for API routes", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/status" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/status", headers: { "x-scrobbler-token": "wrong" } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/status", headers: auth })).statusCode).toBe(200);
+  });
+
+  it("refuses requests from other web origins, even with the token", async () => {
+    const { app } = await setup();
+    const r = await app.inject({ method: "GET", url: "/api/status", headers: { ...auth, origin: "https://evil.example" } });
+    expect(r.statusCode).toBe(403);
+  });
+
+  it("allows the extension origin and answers CORS preflights", async () => {
+    const { app } = await setup();
+    const pre = await app.inject({ method: "OPTIONS", url: "/api/clips", headers: { origin: EXT, "access-control-request-method": "POST" } });
+    expect(pre.statusCode).toBe(204);
+    expect(pre.headers["access-control-allow-origin"]).toBe(EXT);
+    expect(String(pre.headers["access-control-allow-headers"])).toContain("x-scrobbler-token");
+    const r = await app.inject({ method: "GET", url: "/api/status", headers: { ...auth, origin: EXT } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["access-control-allow-origin"]).toBe(EXT);
+  });
+});
+
+describe("server: clips", () => {
+  it("recognises an uploaded clip and returns the outcome and play", async () => {
+    const { app, now, fake } = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });
+    const r = await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload: pcmBody(2) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ outcome: "match", play: { artist: "A", title: "T", channel: "somechannel", confirmed: false } });
+    expect(fake.received[0]?.pcm.length).toBe(32000);
+    expect(fake.received[0]?.capturedAt).toBe(now);
+  });
+
+  it.each([
+    ["missing captured-at", { "x-captured-at": "" }],
+    ["non-numeric sample rate", { "x-sample-rate": "fast" }],
+    ["three channels", { "x-channels": "3" }],
+    ["capture time a week off", { "x-captured-at": String(Date.now() - 7 * 86_400_000) }],
+    ["bad channel name", { "x-channel": "../etc" }],
+  ])("rejects %s with 400", async (_n, extra) => {
+    const { app, now } = await setup();
+    const r = await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now, extra), payload: pcmBody(1) });
+    expect(r.statusCode).toBe(400);
+    expect(r.json<{ error: unknown }>().error).toBeTypeOf("string");
+  });
+
+  it("rejects an empty or odd-length body", async () => {
+    const { app, now } = await setup();
+    for (const payload of [Buffer.alloc(0), Buffer.alloc(3)]) {
+      const r = await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload });
+      expect(r.statusCode).toBe(400);
+    }
+  });
+
+  it("reports a skipped clip (wrong format for the provider) as 200 with the reason", async () => {
+    const { app, now } = await setup();
+    const r = await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now, { "x-sample-rate": "44100" }), payload: pcmBody(1, 44100) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ outcome: "skipped" });
+  });
+});
+
+describe("server: status, capture config, plays", () => {
+  it("returns the capture configuration, or 409 with no active provider", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).json()).toEqual({
+      sampleRate: 16000, channels: 1, clipLengthSec: 10, captureIntervalSec: 30,
+    });
+    const idle = await setup({}, null);
+    expect((await idle.app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).statusCode).toBe(409);
+  });
+
+  it("serialises an indefinite pause as until: null", async () => {
+    const { app, now } = await setup({ script: [{ kind: "error", reason: "auth", message: "bad key" }] });
+    await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload: pcmBody(1) });
+    const status = (await app.inject({ method: "GET", url: "/api/status", headers: auth })).json<{ provider: unknown }>();
+    expect(status.provider).toMatchObject({ state: "paused", pause: { reason: "auth", until: null } });
+  });
+
+  it("lists plays with an optional filter", async () => {
+    const { app, now } = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });
+    await app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(now), payload: pcmBody(1) });
+    expect((await app.inject({ method: "GET", url: "/api/plays", headers: auth })).json()).toHaveLength(1);
+    expect((await app.inject({ method: "GET", url: "/api/plays?filter=unconfirmed", headers: auth })).json()).toHaveLength(1);
+    expect((await app.inject({ method: "GET", url: "/api/plays?filter=approved", headers: auth })).json()).toHaveLength(0);
+    expect((await app.inject({ method: "GET", url: "/api/plays?filter=bogus", headers: auth })).statusCode).toBe(400);
+  });
+});
+
+describe("server: providers", () => {
+  it("lists providers without secret values", async () => {
+    const { app, host } = await setup();
+    host.updateSettings("fake", { apiToken: "very-secret" });
+    const r = await app.inject({ method: "GET", url: "/api/providers", headers: auth });
+    expect(r.json()).toHaveLength(2);
+    expect(r.body).not.toContain("very-secret");
+  });
+
+  it("switches the active provider", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "PUT", url: "/api/providers/active", headers: auth, payload: { id: null } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "PUT", url: "/api/providers/active", headers: auth, payload: { id: "nope" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PUT", url: "/api/providers/active", headers: auth, payload: { id: "fake" } })).statusCode).toBe(200);
+  });
+
+  it("validates and saves provider settings", async () => {
+    const { app, repo } = await setup();
+    const ok = await app.inject({ method: "PUT", url: "/api/providers/fake/settings", headers: auth, payload: { apiToken: "t" } });
+    expect(ok.statusCode).toBe(200);
+    expect(repo.providerSettings.get("fake")).toEqual({ apiToken: "t" });
+    const bad = await app.inject({ method: "PUT", url: "/api/providers/fake/settings", headers: auth, payload: { colour: "red" } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json<{ problems: { key: string }[] }>().problems[0]?.key).toBe("colour");
+  });
+
+  it("tests the active provider with a short silent clip", async () => {
+    const { app, fake } = await setup();
+    const r = await app.inject({ method: "POST", url: "/api/providers/active/test", headers: auth });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ kind: "recognised", result: { kind: "no-match" } });
+    expect(fake.received[0]?.pcm.every((s) => s === 0)).toBe(true);
+  });
+});
+
+describe("server: app settings", () => {
+  it("returns defaults and saves a partial update", async () => {
+    const { app, repo } = await setup();
+    const before = (await app.inject({ method: "GET", url: "/api/settings", headers: auth })).json<{ captureIntervalSec: number }>();
+    expect(before.captureIntervalSec).toBe(30);
+    const r = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { captureIntervalSec: 60, providerDailyCaps: { fake: 5 } } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ captureIntervalSec: 60, minConfirmations: 2, providerDailyCaps: { fake: 5 } });
+    expect(repo.getSetting("app")).toEqual({ captureIntervalSec: 60, providerDailyCaps: { fake: 5 } });
+    const again = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { minConfirmations: 3 } });
+    expect(again.json()).toMatchObject({ captureIntervalSec: 60, minConfirmations: 3 });
+  });
+
+  it("rejects invalid or unknown settings without saving", async () => {
+    const { app, repo } = await setup();
+    for (const payload of [{ captureIntervalSec: 1 }, { colour: "red" }]) {
+      const r = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload });
+      expect(r.statusCode).toBe(400);
+    }
+    expect(repo.getSetting("app")).toBeUndefined();
+  });
+
+  it("the new capture interval shows in the capture config", async () => {
+    const { app } = await setup();
+    await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { captureIntervalSec: 45 } });
+    expect((await app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).json()).toMatchObject({ captureIntervalSec: 45 });
+  });
+});

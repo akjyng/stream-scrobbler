@@ -77,7 +77,7 @@ The repository is an npm workspace:
 
 | Package | Role |
 |---|---|
-| `@stream-scrobbler/provider-api` | The stable provider contract: TypeScript types, the API version constant, no runtime dependencies. The only thing a provider needs to depend on. |
+| `@stream-scrobbler/provider-api` | The stable provider contract: TypeScript types, the API version constant, and dependency-free validators for manifests and results (used by the host, the test kit and providers alike). No runtime dependencies. The only thing a provider needs to depend on. |
 | `@stream-scrobbler/provider-testkit` | A conformance test suite and audio helpers for provider authors (dev dependency only). |
 | `@stream-scrobbler/provider-fake` | A scriptable provider for tests and demos. It recognises nothing real. |
 | `@stream-scrobbler/provider-audd` | The bundled, legitimate provider (AudD, §3.5). |
@@ -117,6 +117,10 @@ Records are in `docs/decisions/`.
 4. The provider host checks the provider's limits (§7), calls the active provider, records an
    **observation** from the result and runs the confirmation engine. Clips are not stored.
 5. Capture stops when you click the button again, or close or navigate away from the tab.
+
+In Firefox, which has no tab capture API, a content script taps the Twitch player's `<video>`
+element with Web Audio instead, and the background script relays its requests to the app
+(record 0021). Steps 2–5 are otherwise the same, and both browsers share the capture loop.
    It pauses while no provider is active, or while the provider is rate-limited, out of
    quota or failing (§7).
 
@@ -212,7 +216,9 @@ Rules of the contract:
 - **Versioning.** `apiVersion` is an integer. Additive, optional changes keep the number;
   anything breaking increments it. The host lists the API versions it supports and refuses
   others with a clear message. `provider-api` follows semver aligned with that number.
-- `provider-api` has no runtime dependencies, so depending on it costs a provider nothing.
+- `provider-api` has no runtime dependencies, so depending on it costs a provider nothing. It
+  exports `validateManifest` and `validateResult`, which the host applies to every provider and
+  every result. A result that fails validation is treated as an `unavailable` error.
 
 ### 3.3 Capture parameters
 The host combines the active provider's manifest with your settings:
@@ -252,7 +258,7 @@ identifies whole recordings from their start, so it can't serve this use.
 - Manifest:
   - audio: 44.1 kHz mono, clip 5–12 s (default 10);
   - `minIntervalSec` 15, `billing: "per-request"`;
-  - one required `secret` setting (API token) and an optional daily cap;
+  - one required `secret` setting (API token);
   - capabilities: `songOffset` and `duration`.
 - It encodes the PCM as WAV in memory and posts it with `return=apple_music,spotify` for
   duration. It maps responses as follows:
@@ -291,6 +297,20 @@ when it has the same song key and `|impliedStart − play.estimatedStart| ≤ st
 - repeated detections of the same playback collapse into one entry (dedup);
 - the same song played again later becomes a separate entry (its implied start differs).
 
+**Pauses.** If the stream pauses a song, later matches imply a later start. A match of the same
+song whose implied start is later by more than the tolerance still joins the play when the
+shift is no longer than the time since the play's last match (so a pause can explain it) and
+that time is within `playGapSec`. The shift is added to the play's `pausedMs`. The play keeps
+its start time, later matches are compared after taking the pause out, and the expected end
+moves back by the pause. Played time doesn't count the pause. An *earlier* implied start (a
+skip back or a replay) is never treated as a pause.
+
+A detected pause isn't always real: when a song repeats a section, the provider may place a
+clip in either copy, so matches alternate between two implied starts. A match therefore joins
+the play if it fits the position either before or after the pause. In that case the pause is
+spurious, so the play's expected end is a little late and its played time a little low (the
+safe direction for scrobbling).
+
 **Providers without song offsets.** If the active provider doesn't report `songOffsetSec`
 (`capabilities.songOffset = false`), the implied start can't be computed. In that case:
 - observations of the same song key join the same play while the gap between them is at most
@@ -309,6 +329,11 @@ talking for 20 s mid-song produces a gap, not two entries. A play is *closed* wh
 - a different song is confirmed with an implied start after this play's last observation, or
 - nothing has matched it for `playGapSec` (default 90 s), or its known duration has elapsed
   since `estimatedStart`, whichever comes first.
+
+A closed play stays **reopenable** for 15 minutes. A later match that belongs to it (same song
+key, implied start within tolerance) reopens it rather than creating a duplicate entry. This
+covers a play closed too early, typically because the reported duration was wrong. A play
+reopened after a duration close stops using its duration for closing.
 
 **Estimates on a play.**
 - `estimatedStart` is the median implied start of its observations. That is robust to one
@@ -402,7 +427,12 @@ is not.
   unavailable" errors. The back-off logic is pure and tested with fake timers.
 - **Provider limits (enforced by the host, not trusted to the provider).**
   - Never call more often than `minIntervalSec`.
-  - Stop at `maxPerHour`/`maxPerDay` (or your lower daily cap).
+  - Stop at `maxPerHour`/`maxPerDay`, or at your own daily cap for that provider if lower.
+    The daily cap is a core setting kept per provider, so every provider gets one without
+    declaring it. Providers with `billing: "per-request"` get a default daily cap of 100
+    until you set your own (record 0020); others have none by default. Hourly and daily
+    windows are rolling (last 60 minutes, last 24 hours).
+  - The capture interval is never shorter than the clip length (no overlapping clips).
   - A clip arriving early is dropped, not queued.
   - Clips are never retried: a stale clip is worth little, and the next one is coming.
 - **Provider errors.**

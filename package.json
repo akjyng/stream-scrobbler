@@ -1,28 +1,41 @@
 {
   "name": "stream-scrobbler",
   "version": "0.0.1",
-  "description": "Identify songs on Twitch livestreams (via AudD), review them, and scrobble to Last.fm.",
+  "description": "Identify songs on livestreams through pluggable recognition providers, review them, and scrobble to Last.fm.",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "start": "tsx --conditions=source src/main.ts",
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p extension",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:live": "LIVE=1 vitest run --project live",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "build:packages": "npm run build --workspaces --if-present",
+    "build:extension": "node scripts/build-extension.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/chrome": "0.3.10",
     "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "tsx": "4.23.16",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@stream-scrobbler/provider-audd": "^1.0.0",
+    "fastify": "5.12.9",
+    "zod": "4.6.7"
   }
 }
