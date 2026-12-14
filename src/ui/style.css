@@ -38,3 +38,6 @@ input[type="checkbox"] { width: auto; align-self: start; }
 .settings { display: flex; flex-direction: column; gap: .7rem; max-width: 34rem; margin-top: .6rem; }
 .field { display: flex; flex-direction: column; gap: .15rem; }
 @media (max-width: 40rem) { .play { grid-template-columns: 1fr; } }
+h2 { font-size: 1.05rem; margin: 1.2rem 0 .3rem; }
+.note { font-size: .85em; }
+.scrobble-bar { margin: .5rem 0; }
