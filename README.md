@@ -93,6 +93,10 @@ result, and click again to stop. Capture also stops when you close the tab, leav
 or reload the page. Clips go only to the local app, which decides which recognition provider
 (if any) gets them.
 
+**Review next to the stream:** the extension shows the review page in a side panel. In
+Firefox open it from **View → Sidebar → Livestream Scrobbler** (or the sidebar button); in
+Chrome open the side panel (the panel icon in the toolbar) and pick Livestream Scrobbler.
+
 Optional: set `SCROBBLER_EXTENSION_ID` in `.env` so the app accepts only your installation:
 the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
 `about:debugging` (it changes each time a temporary add-on is loaded).
