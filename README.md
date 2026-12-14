@@ -8,9 +8,9 @@ local app on your machine. The app passes each clip to a pluggable recognition p
 groups repeated detections into one play per song, and keeps everything in a local
 SQLite database.
 
-> Status: early development. The local app (storage, recognition pipeline, HTTP API), the
-> bundled AudD provider and a minimal capture extension exist; the review UI, Twitch VOD
-> links and Last.fm scrobbling are not built yet.
+> Status: early development. Capture (Firefox and Chrome), recognition with AudD, play
+> confirmation, Twitch stream times and VOD links, and the review page work; Last.fm
+> scrobbling is not built yet.
 
 ## Requirements
 - Node.js 22.13+ (developed on 26; uses the built-in `node:sqlite`) and npm
@@ -42,6 +42,28 @@ the `x-scrobbler-token` header.
 Providers listed in `providers.json` that can't be loaded are reported in the log (with
 the install command when one is missing) and don't stop the app.
 
+## Reviewing plays
+Open **http://127.0.0.1:8790/** in a browser (the address the app prints on start), or
+the extension's side panel (below). `npm start` builds the page first; if you start the
+app another way, run `npm run build:ui` once.
+
+- **Plays** lists plays by state. *To review* holds confirmed plays waiting for you;
+  *Unconfirmed* holds songs heard only once so far (possibly false matches).
+  - **Approve** marks a play for scrobbling; **Unapprove** puts it back.
+  - **Edit** corrects artist, title, album, length, start time (your local time) or the
+    VOD link offset for that play. Edited values are underlined; the edit form shows what
+    was detected and can undo all edits.
+  - **Delete** hides a play; restore it from *Deleted*.
+  - Each play says whether Last.fm will accept it and why (over 30 s long; heard for half
+    its length or 4 minutes).
+  - The VOD link opens the broadcast at the song. Twitch may mute the music there, or the
+    streamer may keep music out of VODs: the link still lands at the right time.
+- **Providers** activates a provider, tests it (one request) and edits its settings.
+  Secrets are never shown again once saved; leave the field blank to keep the stored one.
+- **Settings** changes capture, confirmation and timing settings.
+
+The page refreshes every few seconds while it's open.
+
 ## The browser extension
 ```bash
 npm run build:extension      # builds extension/dist/chrome and extension/dist/firefox
@@ -71,6 +93,10 @@ result, and click again to stop. Capture also stops when you close the tab, leav
 or reload the page. Clips go only to the local app, which decides which recognition provider
 (if any) gets them.
 
+**Review next to the stream:** the extension shows the review page in a side panel. In
+Firefox open it from **View → Sidebar → Livestream Scrobbler** (or the sidebar button); in
+Chrome open the side panel (the panel icon in the toolbar) and pick Livestream Scrobbler.
+
 Optional: set `SCROBBLER_EXTENSION_ID` in `.env` so the app accepts only your installation:
 the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
 `about:debugging` (it changes each time a temporary add-on is loaded).
@@ -92,6 +118,9 @@ yet or was deleted, `POST /api/plays/<id>/vod/recheck` looks again.
 ```bash
 npm test             # unit tests (Vitest); external APIs are mocked
 npm run test:live    # opt-in live checks against real APIs (needs credentials in .env)
+npm run test:browser # opt-in review page tests in headless Chromium
+                     #   (first run: npx playwright install chromium)
+npm run build:ui     # build the review page into dist/ui
 npm run typecheck    # tsc --noEmit, strict mode
 npm run lint         # ESLint with type-aware typescript-eslint rules
 npm run check        # typecheck + lint + unit tests (run before committing)

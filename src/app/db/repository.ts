@@ -2,6 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RecognisedTrack, RecognitionResult, SettingValue } from "@stream-scrobbler/provider-api";
 import { playedSec, type Play, type PlayState } from "../../core/plays.js";
+import { scrobbleEligibility, type Eligibility } from "../../core/eligibility.js";
 import type { ProviderSettingsStore, UsageStore } from "../providers/host.js";
 import { streamElapsedSec, vodLink, vodTimestampSec } from "../../core/stream-timing.js";
 import type { LiveStream } from "../twitch/helix.js";
@@ -10,7 +11,18 @@ const DAY_MS = 24 * 3_600_000;
 const REOPEN_WINDOW_MS = 15 * 60_000;
 
 export type ReviewStatus = "pending" | "approved" | "scrobbled" | "rejected" | "failed";
-export type PlayFilter = "unconfirmed" | ReviewStatus;
+export type PlayFilter = "unconfirmed" | "deleted" | ReviewStatus;
+
+/** Reviewer corrections. `null` means "none" (no album, unknown duration). */
+export interface PlayEdits {
+  readonly artist?: string;
+  readonly title?: string;
+  readonly album?: string | null;
+  readonly durationSec?: number | null;
+  readonly estimatedStart?: number;
+}
+export type EditableField = keyof PlayEdits;
+export const EDITABLE_FIELDS: readonly EditableField[] = ["artist", "title", "album", "durationSec", "estimatedStart"];
 
 export interface ObservationRecord {
   readonly id: string;
@@ -51,6 +63,18 @@ export interface PlayRecord {
   readonly streamElapsedSec: number | null;
   readonly vodOffsetAdjustSec: number;
   readonly vod: VodInfo | null;
+  /** Fields the reviewer changed (artist, title, … above show the effective values). */
+  readonly edited: readonly EditableField[];
+  /** What the engine detected, before any edits. */
+  readonly detected: {
+    readonly artist: string;
+    readonly title: string;
+    readonly album: string | null;
+    readonly durationSec: number | null;
+    readonly estimatedStart: number;
+  };
+  readonly eligibility: Eligibility;
+  readonly deleted: boolean;
 }
 
 export type VodInfo =
@@ -110,10 +134,12 @@ interface PlayRow {
   vod_offset_adjust_sec: number;
   video_id: string | null;
   vod_status: VodRecord["status"] | null;
+  edits_json: string | null;
+  deleted_at: number | null;
 }
 
 const PLAY_COLUMNS = `p.id, p.provider_id, p.channel, p.engine_json, p.review_status, p.stream_id, p.twitch_user_id,
-  p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status
+  p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status, p.edits_json, p.deleted_at
   FROM plays p LEFT JOIN vods v ON v.stream_id = p.stream_id`;
 
 export class Repository {
@@ -251,17 +277,47 @@ export class Repository {
   }
 
   listPlays(options: { readonly filter?: PlayFilter; readonly limit?: number }, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
+    const f = options.filter;
     const where =
-      options.filter === undefined
-        ? ""
-        : options.filter === "unconfirmed"
-          ? "WHERE p.confirmed = 0"
-          : "WHERE p.confirmed = 1 AND p.review_status = ?";
-    const params = options.filter !== undefined && options.filter !== "unconfirmed" ? [options.filter] : [];
+      f === undefined
+        ? "WHERE p.deleted_at IS NULL"
+        : f === "deleted"
+          ? "WHERE p.deleted_at IS NOT NULL"
+          : f === "unconfirmed"
+            ? "WHERE p.deleted_at IS NULL AND p.confirmed = 0 AND p.review_status = 'pending'"
+            : f === "pending"
+              ? "WHERE p.deleted_at IS NULL AND p.confirmed = 1 AND p.review_status = 'pending'"
+              : "WHERE p.deleted_at IS NULL AND p.review_status = ?";
+    const params = f !== undefined && f !== "deleted" && f !== "unconfirmed" && f !== "pending" ? [f] : [];
     const rows = this.db
       .prepare(`SELECT ${PLAY_COLUMNS} ${where} ORDER BY p.estimated_start DESC LIMIT ?`)
       .all(...params, options.limit ?? 500) as unknown as PlayRow[];
     return rows.map((r) => toRecord(r, timing));
+  }
+
+  /** Apply reviewer edits, and drop the edits named in `revert`. False if there is no such play. */
+  editPlay(id: string, set: PlayEdits, revert: readonly EditableField[] = []): boolean {
+    const row = this.db.prepare("SELECT edits_json FROM plays WHERE id = ?").get(id) as { edits_json: string | null } | undefined;
+    if (!row) return false;
+    const edits: Record<string, unknown> = { ...(row.edits_json === null ? {} : (JSON.parse(row.edits_json) as object)), ...set };
+    for (const k of revert) Reflect.deleteProperty(edits, k);
+    const json = Object.keys(edits).length > 0 ? JSON.stringify(edits) : null;
+    this.db.prepare("UPDATE plays SET edits_json = ?, updated_at = ? WHERE id = ?").run(json, this.now(), id);
+    return true;
+  }
+
+  /** Soft delete (hidden from lists, kept for undo), or restore. False if there is no such play. */
+  setDeleted(id: string, deleted: boolean): boolean {
+    return this.db.prepare("UPDATE plays SET deleted_at = ?, updated_at = ? WHERE id = ?").run(deleted ? this.now() : null, this.now(), id).changes > 0;
+  }
+
+  /** Move a play to `to` if its review status is one of `from`. */
+  setReviewStatus(id: string, to: ReviewStatus, from: readonly ReviewStatus[]): "ok" | "missing" | "conflict" {
+    const row = this.db.prepare("SELECT review_status FROM plays WHERE id = ?").get(id) as { review_status: ReviewStatus } | undefined;
+    if (!row) return "missing";
+    if (!from.includes(row.review_status)) return "conflict";
+    this.db.prepare("UPDATE plays SET review_status = ?, updated_at = ? WHERE id = ?").run(to, this.now(), id);
+    return "ok";
   }
 
   /** Set a play's own VOD offset adjustment. False if there is no such play. */
@@ -332,22 +388,36 @@ function vodInfo(row: PlayRow, elapsed: number | null, timing: StreamTimingSetti
 
 function toRecord(row: PlayRow, timing: StreamTimingSettings): PlayRecord {
   const play = JSON.parse(row.engine_json) as Play;
-  const elapsed = row.stream_started_at === null ? null : streamElapsedSec(play.estimatedStart, row.stream_started_at, timing.streamLatencySec);
+  const edits = (row.edits_json === null ? {} : JSON.parse(row.edits_json)) as PlayEdits;
+  const has = (k: EditableField) => Object.hasOwn(edits, k);
+  const artist = edits.artist ?? play.track.artist;
+  const title = edits.title ?? play.track.title;
+  const album = has("album") ? (edits.album ?? null) : (play.track.album ?? null);
+  const durationSec = has("durationSec") ? (edits.durationSec ?? null) : (play.track.durationSec ?? null);
+  const estimatedStart = edits.estimatedStart ?? play.estimatedStart;
+  const { durationSec: _detectedDuration, ...trackWithoutDuration } = play.track;
+  const effective: Play = {
+    ...play,
+    estimatedStart,
+    track: { ...trackWithoutDuration, artist, title, ...(durationSec !== null && { durationSec }) },
+  };
+  const played = playedSec(effective);
+  const elapsed = row.stream_started_at === null ? null : streamElapsedSec(estimatedStart, row.stream_started_at, timing.streamLatencySec);
   return {
     id: row.id,
     providerId: row.provider_id,
     channel: row.channel,
-    artist: play.track.artist,
-    title: play.track.title,
-    album: play.track.album ?? null,
-    durationSec: play.track.durationSec ?? null,
+    artist,
+    title,
+    album,
+    durationSec,
     track: play.track,
-    estimatedStart: play.estimatedStart,
+    estimatedStart,
     startApproximate: play.startApproximate,
     detectedAt: play.detectedAt,
     heardFrom: play.heardFrom,
     heardUntil: play.heardUntil,
-    playedSec: playedSec(play),
+    playedSec: played,
     confirmations: play.observationIds.length,
     confirmed: play.confirmed,
     closed: play.closed,
@@ -359,5 +429,15 @@ function toRecord(row: PlayRow, timing: StreamTimingSettings): PlayRecord {
     streamElapsedSec: elapsed,
     vodOffsetAdjustSec: row.vod_offset_adjust_sec,
     vod: vodInfo(row, elapsed, timing),
+    edited: EDITABLE_FIELDS.filter(has).sort(),
+    detected: {
+      artist: play.track.artist,
+      title: play.track.title,
+      album: play.track.album ?? null,
+      durationSec: play.track.durationSec ?? null,
+      estimatedStart: play.estimatedStart,
+    },
+    eligibility: scrobbleEligibility({ durationSec: durationSec ?? undefined, playedSec: played }),
+    deleted: row.deleted_at !== null,
   };
 }

@@ -459,12 +459,19 @@ is not.
 One page, served by the local app and shown both in the extension side panel and in a browser
 tab:
 - **List** of plays, newest first, filterable by status: *unconfirmed*, *pending review*,
-  *approved*, *scrobbled*, *rejected/failed*.
+  *approved*, *scrobbled*, *failed*, *deleted*, *all*. *Unconfirmed* and *pending review* hold
+  only plays still awaiting review; approving an unconfirmed play (the reviewer vouches for
+  it) moves it to *approved*.
 - Each row: artist, title, album, duration, estimated start (local time, with UTC on hover),
   stream elapsed time, channel, VOD link (with the muted note), confirmations count,
   eligibility status and reason.
 - **Actions:** edit (artist, title, album, duration, start time, VOD offset), delete, approve,
   un-approve, "scrobble approved".
+  - Edits are stored apart from what was detected, so later matches never overwrite them.
+    The list shows the edited values (and marks them); the detected values stay available
+    and each edit can be undone. Eligibility, stream elapsed time and the VOD link use the
+    edited start time and duration.
+  - Delete is soft: the play moves to *deleted* and can be restored.
 - **Settings:** thresholds and intervals (§4, §5, §7), Last.fm connect/disconnect.
 - **Providers:**
   - lists every provider in `providers.json` with name, version, API version, official or
@@ -487,7 +494,12 @@ tab:
   `SCROBBLER_PROVIDER_<ID>_<KEY>`, which take precedence. Stored secrets are never returned by
   the API. The Last.fm session key is stored in the SQLite file,
   which is git-ignored.
-- The local app binds to `127.0.0.1` only.
+- The local app binds to `127.0.0.1` only, and answers only requests addressed to
+  `127.0.0.1`, `localhost` or `[::1]` (a defence against DNS rebinding, where a website points
+  its own host name at 127.0.0.1).
+- The review page is served with the pairing token embedded, under a content security policy
+  that allows only the app's own scripts and connections; it may be framed only by the app
+  and the extension's side panel, which in turn frames only a loopback address.
 - Any website could send requests to a localhost port, so state-changing endpoints require a
   **pairing token**. The app generates it on first run and you paste it into the extension
   once. CORS allows only the extension's origin and the app's own pages.

@@ -24,6 +24,7 @@
       "source"
     ]
   },
+  "exclude": ["src/ui/**/*.tsx", "src/ui/api.ts"],
   "include": [
     "src",
     "tests",

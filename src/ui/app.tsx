@@ -1,0 +1,639 @@
+/** The review page: plays to review, providers, and settings (SPEC §8). */
+import { render } from "preact";
+import { useCallback, useEffect, useState } from "preact/hooks";
+import { api, type AppSettings, type Play, type PlayEdit, type ProviderInfo, type Status } from "./api.js";
+import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
+import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
+
+const POLL_MS = 5000;
+
+function usePoll<T>(load: () => Promise<T>, deps: unknown[], paused = false): { data: T | undefined; error: string | undefined; reload: () => void } {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState<string>();
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => {
+    setTick((t) => t + 1);
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    const run = () => {
+      load().then(
+        (d) => {
+          if (alive) {
+            setData(d);
+            setError(undefined);
+          }
+        },
+        (e: unknown) => {
+          if (alive) setError(e instanceof Error ? e.message : String(e));
+        },
+      );
+    };
+    run();
+    const timer = paused ? undefined : setInterval(run, POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [...deps, tick, paused]);
+  return { data, error, reload };
+}
+
+// ---------- status ----------
+
+function StatusBar() {
+  const { data, error } = usePoll<Status>(api.status, []);
+  if (error) return <p class="status bad" role="status">Can't reach the app: {error}</p>;
+  if (!data) return <p class="status">Connecting…</p>;
+  const p = data.provider;
+  const text =
+    p.active === null
+      ? "No recognition provider is active. Choose one under Providers."
+      : p.state === "paused" && p.pause
+        ? `${p.active}: paused (${p.pause.reason}) ${p.pause.message}${p.pause.until === null ? "" : `, until ${new Date(p.pause.until).toLocaleTimeString()}`}`
+        : p.state === "misconfigured"
+          ? `${p.active}: needs settings (${(p.problems ?? []).map((x) => `${x.key}: ${x.message}`).join(", ")})`
+          : `${p.active}: ${p.state}`;
+  return (
+    <p class={`status ${p.state === "ready" ? "ok" : "warn"}`} role="status">
+      Provider {text}
+    </p>
+  );
+}
+
+// ---------- plays ----------
+
+const FILTERS: { id: string; label: string }[] = [
+  { id: "pending", label: "To review" },
+  { id: "unconfirmed", label: "Unconfirmed" },
+  { id: "approved", label: "Approved" },
+  { id: "scrobbled", label: "Scrobbled" },
+  { id: "failed", label: "Failed" },
+  { id: "deleted", label: "Deleted" },
+  { id: "all", label: "All" },
+];
+
+function PlaysView() {
+  const [filter, setFilter] = useState("pending");
+  const [editing, setEditing] = useState<string>();
+  const [message, setMessage] = useState<string>();
+  const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
+
+  const act = (fn: () => Promise<unknown>, done?: string) => {
+    fn().then(
+      () => {
+        setMessage(done);
+        reload();
+      },
+      (e: unknown) => {
+        setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+
+  return (
+    <section aria-label="Plays">
+      <nav class="filters" aria-label="Filter plays">
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            class={filter === f.id ? "selected" : ""}
+            aria-pressed={filter === f.id}
+            onClick={() => {
+              setFilter(f.id);
+              setEditing(undefined);
+            }}
+          >
+            {f.label}
+          </button>
+        ))}
+      </nav>
+      {message !== undefined && (
+        <p class="message" role="status">
+          {message}{" "}
+          <button type="button" class="link" onClick={() => setMessage(undefined)}>
+            dismiss
+          </button>
+        </p>
+      )}
+      {error !== undefined && <p class="bad">Couldn't load plays: {error}</p>}
+      {data?.length === 0 && <p class="empty">Nothing here.</p>}
+      <ul class="plays">
+        {data?.map((p) =>
+          editing === p.id ? (
+            <EditForm
+              key={p.id}
+              play={p}
+              onCancel={() => setEditing(undefined)}
+              onSave={(edit) => {
+                act(() => api.edit(p.id, edit), "Saved.");
+                setEditing(undefined);
+              }}
+            />
+          ) : (
+            <PlayRow key={p.id} play={p} onEdit={() => setEditing(p.id)} act={act} />
+          ),
+        )}
+      </ul>
+    </section>
+  );
+}
+
+function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act: (fn: () => Promise<unknown>, done?: string) => void }) {
+  const start = new Date(p.estimatedStart);
+  const edited = (field: string) => (p.edited.includes(field) ? " edited" : "");
+  return (
+    <li class={`play ${p.reviewStatus}`} aria-label={`${p.artist} – ${p.title}`}>
+      <div class="when" title={`${start.toISOString().replace("T", " ").slice(0, 19)} UTC${p.startApproximate ? " (approximate)" : ""}`}>
+        <span class={edited("estimatedStart")}>{start.toLocaleTimeString()}</span>
+        <small>{start.toLocaleDateString()}</small>
+      </div>
+      <div class="what">
+        <strong class={edited("artist")}>{p.artist}</strong> – <span class={edited("title")}>{p.title}</span>
+        {p.album !== null && p.album !== "" && <span class={`album${edited("album")}`}> · {p.album}</span>}
+        <div class="meta">
+          {p.durationSec !== null ? <span class={edited("durationSec")}>{formatDuration(p.durationSec)}</span> : <span>length unknown</span>}
+          {p.channel !== null && <span> · {p.channel}</span>}
+          {p.streamElapsedSec !== null && <span title="Time into the broadcast"> · at {formatClock(p.streamElapsedSec)}</span>}
+          <span> · heard {formatDuration(p.playedSec)}</span>
+          <span> · {p.confirmations} {p.confirmations === 1 ? "match" : "matches"}</span>
+          {!p.confirmed && <span class="badge warn"> unconfirmed</span>}
+          {p.edited.length > 0 && (
+            <span class="badge" title={`Detected: ${p.detected.artist} – ${p.detected.title}`}>
+              {" "}
+              edited
+            </span>
+          )}
+        </div>
+        <div class="meta">
+          <Vod play={p} act={act} />
+        </div>
+        <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
+          {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
+        </div>
+      </div>
+      <div class="actions">
+        {p.deleted ? (
+          <button type="button" onClick={() => act(() => api.restore(p.id), "Restored.")}>
+            Restore
+          </button>
+        ) : (
+          <>
+            {p.reviewStatus === "approved" ? (
+              <button type="button" onClick={() => act(() => api.unapprove(p.id), "Moved back to review.")}>
+                Unapprove
+              </button>
+            ) : p.reviewStatus !== "scrobbled" ? (
+              <button type="button" class="primary" onClick={() => act(() => api.approve(p.id), "Approved.")}>
+                Approve
+              </button>
+            ) : null}
+            <button type="button" onClick={onEdit}>
+              Edit
+            </button>
+            <button type="button" class="danger" onClick={() => act(() => api.remove(p.id), "Deleted. Find it under Deleted to restore it.")}>
+              Delete
+            </button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Vod({ play: p, act }: { play: Play; act: (fn: () => Promise<unknown>, done?: string) => void }) {
+  if (p.vod === null) return <span class="muted">no stream data</span>;
+  const recheck = (
+    <button type="button" class="link" onClick={() => act(() => api.recheckVod(p.id), "VOD checked.")}>
+      recheck
+    </button>
+  );
+  if (p.vod.status === "found") {
+    return (
+      <span>
+        <a href={p.vod.url} target="_blank" rel="noreferrer noopener">
+          VOD at {formatClock(p.vod.timestampSec)}
+        </a>
+        {p.vodOffsetAdjustSec !== 0 && <span> ({p.vodOffsetAdjustSec > 0 ? "+" : ""}{p.vodOffsetAdjustSec} s)</span>}
+        <span class="muted" title={p.vod.note}>
+          {" "}
+          ⓘ music may be silent
+        </span>{" "}
+        · {recheck}
+      </span>
+    );
+  }
+  return (
+    <span class="muted">
+      {p.vod.status === "pending" ? "looking for the VOD…" : "no VOD available"} · {recheck}
+    </span>
+  );
+}
+
+function EditForm({ play: p, onSave, onCancel }: { play: Play; onSave: (edit: PlayEdit) => void; onCancel: () => void }) {
+  const [artist, setArtist] = useState(p.artist);
+  const [title, setTitle] = useState(p.title);
+  const [album, setAlbum] = useState(p.album ?? "");
+  const [duration, setDuration] = useState(p.durationSec === null ? "" : formatDuration(p.durationSec));
+  const [start, setStart] = useState(toLocalInput(p.estimatedStart));
+  const [vodAdjust, setVodAdjust] = useState(String(p.vodOffsetAdjustSec));
+  const [error, setError] = useState<string>();
+
+  const submit = (e: Event) => {
+    e.preventDefault();
+    const durationSec = duration.trim() === "" ? null : parseDuration(duration);
+    const startMs = fromLocalInput(start);
+    const adjust = Number(vodAdjust);
+    const problem =
+      artist.trim() === "" || title.trim() === ""
+        ? "Artist and title are required."
+        : durationSec === undefined
+          ? "Length must look like 3:25 (or be empty if unknown)."
+          : startMs === undefined
+            ? "Start time is not a valid date and time."
+            : !Number.isFinite(adjust)
+              ? "VOD offset must be a number of seconds."
+              : undefined;
+    if (problem !== undefined || durationSec === undefined || startMs === undefined) {
+      setError(problem);
+      return;
+    }
+    const edit: PlayEdit = {};
+    if (artist.trim() !== p.artist) edit.artist = artist.trim();
+    if (title.trim() !== p.title) edit.title = title.trim();
+    if (album.trim() !== (p.album ?? "")) edit.album = album.trim() === "" ? null : album.trim();
+    if (durationSec !== p.durationSec && !(durationSec !== null && p.durationSec !== null && Math.floor(p.durationSec) === durationSec)) edit.durationSec = durationSec;
+    if (Math.abs(startMs - p.estimatedStart) >= 1000) edit.estimatedStart = startMs;
+    if (adjust !== p.vodOffsetAdjustSec) edit.vodOffsetAdjustSec = adjust;
+    onSave(edit);
+  };
+
+  return (
+    <li class="play editing">
+      <form noValidate onSubmit={submit} aria-label={`Edit ${p.artist} – ${p.title}`}>
+        <div class="grid">
+          <label>
+            Artist <input value={artist} onInput={(e) => setArtist(e.currentTarget.value)} required />
+          </label>
+          <label>
+            Title <input value={title} onInput={(e) => setTitle(e.currentTarget.value)} required />
+          </label>
+          <label>
+            Album <input value={album} onInput={(e) => setAlbum(e.currentTarget.value)} />
+          </label>
+          <label>
+            Length (m:ss) <input value={duration} onInput={(e) => setDuration(e.currentTarget.value)} placeholder="unknown" />
+          </label>
+          <label>
+            Started at (your local time) <input type="datetime-local" step={1} value={start} onInput={(e) => setStart(e.currentTarget.value)} />
+          </label>
+          <label>
+            VOD link offset (seconds) <input type="number" step={1} value={vodAdjust} onInput={(e) => setVodAdjust(e.currentTarget.value)} />
+          </label>
+        </div>
+        {p.edited.length > 0 && (
+          <p class="muted">
+            Detected: {p.detected.artist} – {p.detected.title}
+            {p.detected.album !== null ? ` · ${p.detected.album}` : ""} ·{" "}
+            <button type="button" class="link" onClick={() => onSave({ revert: p.edited })}>
+              undo all edits
+            </button>
+          </p>
+        )}
+        {error !== undefined && (
+          <p class="bad" role="alert">
+            {error}
+          </p>
+        )}
+        <div class="actions">
+          <button type="submit" class="primary">
+            Save
+          </button>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </li>
+  );
+}
+
+// ---------- providers ----------
+
+function ProvidersView() {
+  const { data, error, reload } = usePoll(api.providers, [], true);
+  const [message, setMessage] = useState<string>();
+  const run = (fn: () => Promise<unknown>, done: string) => {
+    fn().then(
+      () => {
+        setMessage(done);
+        reload();
+      },
+      (e: unknown) => {
+        setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+  const test = () => {
+    setMessage("Testing (one request)…");
+    api.testProvider().then(
+      (r) => {
+        if (r.kind === "skipped") setMessage(`Not sent: ${r.reason ?? ""} ${r.detail ?? ""}`);
+        else if (r.result?.kind === "error") setMessage(`Provider answered with an error: ${r.result.reason ?? ""}: ${r.result.message ?? ""}`);
+        else setMessage(`Provider reachable: it answered "${r.result?.kind ?? "?"}" to a silent clip.`);
+        reload();
+      },
+      (e: unknown) => {
+        setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+
+  return (
+    <section aria-label="Providers">
+      <p class="muted">
+        Recognition providers are listed in <code>data/providers.json</code>. Only one is active at a time.
+      </p>
+      {message !== undefined && (
+        <p class="message" role="status">
+          {message}
+        </p>
+      )}
+      {error !== undefined && <p class="bad">Couldn't load providers: {error}</p>}
+      {data?.map((p) => (
+        <article key={p.packageName} class="provider" aria-label={p.manifest?.name ?? p.packageName}>
+          <header>
+            <h3>
+              {p.manifest?.name ?? p.packageName} {p.active && <span class="badge ok">active</span>}{" "}
+              {p.manifest && !p.manifest.official && <span class="badge warn">unofficial</span>}
+            </h3>
+            <small>
+              {p.packageName}
+              {p.manifest && ` · v${p.manifest.version} · API ${String(p.manifest.apiVersion)}`}
+            </small>
+          </header>
+          {p.status === "failed" ? (
+            <p class="bad">Not loaded: {p.error}</p>
+          ) : (
+            p.manifest && (
+              <>
+                <p>{p.manifest.description}</p>
+                <p class="muted">
+                  {p.manifest.limits.billing === "per-request" ? "Billed per request" : p.manifest.limits.billing === "quota" ? "Has a quota" : "Free"} · at most one
+                  clip every {p.manifest.limits.minIntervalSec} s · used {p.usage?.today ?? 0} today ({p.usage?.total ?? 0} total)
+                  {p.manifest.capabilities.songOffset ? "" : " · no song position (start times are approximate)"}
+                </p>
+                <div class="actions">
+                  {p.active ? (
+                    <>
+                      <button type="button" onClick={test}>
+                        Test (uses one request)
+                      </button>
+                      <button type="button" onClick={() => run(() => api.setActive(null), "No provider is active now.")}>
+                        Deactivate
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" class="primary" onClick={() => run(() => api.setActive(p.manifest?.id ?? null), `${p.manifest?.name ?? ""} is now active.`)}>
+                      Use this provider
+                    </button>
+                  )}
+                </div>
+                {p.manifest.settings.length > 0 && (
+                  <ProviderSettingsForm provider={p} onSaved={() => run(() => Promise.resolve(), "Settings saved.")} />
+                )}
+              </>
+            )
+          )}
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function ProviderSettingsForm({ provider, onSaved }: { provider: ProviderInfo; onSaved: () => void }) {
+  const model = toFormModel(provider.manifest?.settings ?? [], provider.settings ?? {});
+  const [values, setValues] = useState<Record<string, FormValue>>(() => Object.fromEntries(model.map((c) => [c.key, c.value])));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState<string>();
+  const set = (key: string, v: FormValue) => {
+    setValues((old) => ({ ...old, [key]: v }));
+  };
+
+  const submit = (e: Event) => {
+    e.preventDefault();
+    const errs = formErrors(model, values);
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+    const update = formUpdate(model, values);
+    api.saveProviderSettings(provider.manifest?.id ?? "", update).then(
+      () => {
+        setSaveError(undefined);
+        setValues((old) => Object.fromEntries(Object.entries(old).map(([k, v]) => [k, model.find((c) => c.key === k)?.type === "secret" ? "" : v])));
+        onSaved();
+      },
+      (err: unknown) => {
+        setSaveError(err instanceof Error ? err.message : String(err));
+      },
+    );
+  };
+
+  return (
+    <form class="settings" noValidate onSubmit={submit} aria-label={`${provider.manifest?.name ?? ""} settings`}>
+      {model.map((c) => (
+        <Field key={c.key} control={c} value={values[c.key] ?? c.value} error={errors[c.key]} onChange={(v) => set(c.key, v)} />
+      ))}
+      {saveError !== undefined && (
+        <p class="bad" role="alert">
+          {saveError}
+        </p>
+      )}
+      <button type="submit">Save settings</button>
+    </form>
+  );
+}
+
+function Field({ control: c, value, error, onChange }: { control: FormControl; value: FormValue; error: string | undefined; onChange: (v: FormValue) => void }) {
+  const id = `field-${c.key}`;
+  const hint = c.envLocked
+    ? "Set by an environment variable; change it in .env."
+    : c.type === "secret"
+      ? c.secretSet === true
+        ? "Set. Type a new value to replace it."
+        : "Not set."
+      : undefined;
+  const common = { id, disabled: c.envLocked, "aria-invalid": error !== undefined, "aria-describedby": `${id}-hint` };
+  let input;
+  switch (c.type) {
+    case "boolean":
+      input = <input type="checkbox" {...common} checked={value === true} onChange={(e) => onChange(e.currentTarget.checked)} />;
+      break;
+    case "select":
+      input = (
+        <select {...common} value={String(value)} onChange={(e) => onChange(e.currentTarget.value)}>
+          {(c.options ?? []).map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+      break;
+    case "number":
+      input = <input type="number" {...common} value={String(value)} min={c.min} max={c.max} step="any" onInput={(e) => onChange(e.currentTarget.value)} />;
+      break;
+    case "secret":
+      input = (
+        <input
+          type="password"
+          autoComplete="off"
+          {...common}
+          value={String(value)}
+          placeholder={c.secretSet === true ? "••••••••" : ""}
+          onInput={(e) => onChange(e.currentTarget.value)}
+        />
+      );
+      break;
+    case "string":
+      input = <input type="text" autoComplete="off" {...common} value={String(value)} onInput={(e) => onChange(e.currentTarget.value)} />;
+  }
+  return (
+    <div class="field">
+      <label for={id}>
+        {c.label}
+        {c.required && " (required)"}
+      </label>
+      {input}
+      <small id={`${id}-hint`}>
+        {[c.description, hint].filter((x) => x !== undefined).join(" ")}
+        {error !== undefined && <span class="bad"> {error}</span>}
+      </small>
+    </div>
+  );
+}
+
+// ---------- settings ----------
+
+const SETTINGS: { key: string; label: string; help: string }[] = [
+  { key: "captureIntervalSec", label: "Capture interval (s)", help: "How often a clip is taken. Never shorter than the provider allows." },
+  { key: "clipLengthSec", label: "Clip length (s)", help: "Empty uses the provider's default." },
+  { key: "minConfirmations", label: "Matches needed to confirm", help: "A play counts as confirmed after this many consistent matches." },
+  { key: "startToleranceSec", label: "Start time tolerance (s)", help: "Matches whose start times agree this closely are the same play." },
+  { key: "playGapSec", label: "Gap that ends a play (s)", help: "A play ends after this long without a match." },
+  { key: "streamLatencySec", label: "Stream latency (s)", help: "How far behind the broadcast you hear the stream (player: Video Stats → Latency To Broadcaster)." },
+  { key: "vodOffsetSec", label: "VOD link offset (s)", help: "Added to every VOD link. Negative lands before the song starts." },
+  { key: "streamRefreshSec", label: "Stream refresh (s)", help: "How often to re-check which Twitch stream is live." },
+];
+
+function SettingsView() {
+  const { data, error } = usePoll(api.settings, [], true);
+  const [values, setValues] = useState<Record<string, string>>();
+  const [caps, setCaps] = useState<string>("");
+  const [message, setMessage] = useState<string>();
+
+  useEffect(() => {
+    if (data && values === undefined) {
+      setValues(Object.fromEntries(SETTINGS.map((s) => {
+        const v = data[s.key];
+        return [s.key, typeof v === "number" ? String(v) : ""];
+      })));
+      const c = data.providerDailyCaps;
+      setCaps(typeof c === "object" ? Object.entries(c).map(([k, v]) => `${k}=${String(v)}`).join(", ") : "");
+    }
+  }, [data, values]);
+
+  if (error !== undefined) return <p class="bad">Couldn't load settings: {error}</p>;
+  if (!values) return <p>Loading…</p>;
+
+  const submit = (e: Event) => {
+    e.preventDefault();
+    const update: AppSettings = {};
+    for (const s of SETTINGS) {
+      const v = values[s.key]?.trim() ?? "";
+      if (v !== "") update[s.key] = Number(v);
+    }
+    const capEntries = caps
+      .split(",")
+      .map((x) => x.trim())
+      .filter((x) => x !== "")
+      .map((x) => x.split("=").map((y) => y.trim()));
+    if (capEntries.some((p) => p.length !== 2 || !Number.isInteger(Number(p[1])))) {
+      setMessage("Daily caps must look like: audd=100, other=50");
+      return;
+    }
+    update.providerDailyCaps = Object.fromEntries(capEntries.map(([k, v]) => [k ?? "", Number(v)]));
+    api.saveSettings(update).then(
+      () => setMessage("Settings saved."),
+      (err: unknown) => setMessage(`Not saved: ${err instanceof Error ? err.message : String(err)}`),
+    );
+  };
+
+  return (
+    <section aria-label="Settings">
+      <form class="settings" onSubmit={submit} aria-label="App settings">
+        {SETTINGS.map((s) => (
+          <div class="field" key={s.key}>
+            <label for={`setting-${s.key}`}>{s.label}</label>
+            <input
+              id={`setting-${s.key}`}
+              type="number"
+              step="any"
+              value={values[s.key] ?? ""}
+              onInput={(e) => {
+                const v = e.currentTarget.value;
+                setValues((old) => ({ ...old, [s.key]: v }));
+              }}
+            />
+            <small>{s.help}</small>
+          </div>
+        ))}
+        <div class="field">
+          <label for="setting-caps">Daily request caps per provider</label>
+          <input id="setting-caps" value={caps} placeholder="audd=100" onInput={(e) => setCaps(e.currentTarget.value)} />
+          <small>Providers billed per request stop at 100 a day unless you set a cap here.</small>
+        </div>
+        {message !== undefined && (
+          <p class="message" role="status">
+            {message}
+          </p>
+        )}
+        <button type="submit" class="primary">
+          Save settings
+        </button>
+      </form>
+    </section>
+  );
+}
+
+// ---------- shell ----------
+
+const TABS = [
+  { id: "plays", label: "Plays" },
+  { id: "providers", label: "Providers" },
+  { id: "settings", label: "Settings" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+function App() {
+  const [tab, setTab] = useState<Tab>("plays");
+  return (
+    <>
+      <header class="top">
+        <h1>Livestream Scrobbler</h1>
+        <nav aria-label="Sections">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" class={tab === t.id ? "selected" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <StatusBar />
+      <main>{tab === "plays" ? <PlaysView /> : tab === "providers" ? <ProvidersView /> : <SettingsView />}</main>
+    </>
+  );
+}
+
+const root = document.getElementById("app");
+if (root) render(<App />, root);

@@ -4,10 +4,13 @@
  * app's own pages) are refused, even with a token.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
-import type { Repository } from "./db/repository.js";
+import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
 
@@ -22,6 +25,26 @@ export interface ServerDeps {
   readonly now?: () => number;
   /** VOD lookups; absent when Twitch isn't configured. */
   readonly vods?: { recheck(streamId: string): Promise<unknown> };
+  /** Folder with the built review page (index.html, app.js, …). */
+  readonly uiDir?: string;
+}
+
+const DEFAULT_UI_DIR = fileURLToPath(new URL("../../dist/ui/", import.meta.url));
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const CONTENT_TYPES: Record<string, string> = {
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+// The page may be framed by the extension's side panel, so no X-Frame-Options.
+const PAGE_CSP =
+  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
+  "frame-ancestors 'self' chrome-extension: moz-extension:; base-uri 'none'; form-action 'none'";
+
+function hostName(host: string | undefined): string {
+  if (host === undefined) return "";
+  return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : (host.split(":")[0] ?? "");
 }
 
 const MAX_CLIP_BYTES = 16 * 1024 * 1024;
@@ -36,12 +59,21 @@ const clipHeaders = z.object({
 });
 
 const playsQuery = z.object({
-  filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed"]).optional(),
+  filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed", "deleted"]).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
 });
 
 const activeBody = z.object({ id: z.string().min(1).nullable() });
-const playPatchBody = z.strictObject({ vodOffsetAdjustSec: z.number().min(-3600).max(3600) });
+const text = z.string().trim().min(1).max(1000);
+const playPatchBody = z.strictObject({
+  artist: text.optional(),
+  title: text.optional(),
+  album: z.string().trim().max(1000).nullable().optional(),
+  durationSec: z.number().positive().max(86_400).nullable().optional(),
+  estimatedStart: z.number().int().positive().optional(),
+  vodOffsetAdjustSec: z.number().min(-3600).max(3600).optional(),
+  revert: z.array(z.enum(EDITABLE_FIELDS as [EditableField, ...EditableField[]])).optional(),
+});
 const settingsBody = z.record(z.string(), z.unknown());
 
 function digest(s: string): Buffer {
@@ -67,6 +99,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.addHook("onRequest", async (req, reply) => {
+    // Only answer requests addressed to loopback: defeats DNS rebinding, where a web page
+    // points its own host name at 127.0.0.1 to read this app as same-origin.
+    if (!LOOPBACK_HOSTS.has(hostName(req.headers.host).toLowerCase())) {
+      return reply.code(403).send({ error: "requests must be addressed to localhost or 127.0.0.1" });
+    }
     const origin = req.headers.origin;
     if (origin !== undefined) {
       if (!deps.isAllowedOrigin(origin)) return reply.code(403).send({ error: "origin not allowed" });
@@ -86,6 +123,40 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.get("/api/health", () => ({ ok: true, version: deps.version }));
+
+  const uiDir = resolve(deps.uiDir ?? DEFAULT_UI_DIR);
+  const tokenMeta = `<meta name="scrobbler-token" content="${deps.pairingToken.replace(/[^A-Za-z0-9_-]/g, "")}">`;
+
+  app.get("/", async (_req, reply) => {
+    let html: string;
+    try {
+      html = await readFile(resolve(uiDir, "index.html"), "utf8");
+    } catch {
+      return reply.code(503).type("text/plain; charset=utf-8").send("The review page isn't built. Run: npm run build:ui");
+    }
+    return reply
+      .type("text/html; charset=utf-8")
+      .header("content-security-policy", PAGE_CSP)
+      .header("cache-control", "no-store")
+      .header("referrer-policy", "no-referrer")
+      .send(html.replace("<!-- scrobbler-token -->", tokenMeta));
+  });
+
+  app.get<{ Params: { "*": string } }>("/ui/*", async (req, reply) => {
+    const rel = req.params["*"];
+    const file = resolve(uiDir, rel);
+    const type = CONTENT_TYPES[extname(file)];
+    if (!/^[A-Za-z0-9._/-]+$/.test(rel) || !file.startsWith(uiDir + sep) || type === undefined) {
+      return reply.code(404).send({ error: "not found" });
+    }
+    let body: Buffer;
+    try {
+      body = await readFile(file);
+    } catch {
+      return reply.code(404).send({ error: "not found" });
+    }
+    return reply.type(type).header("cache-control", "no-cache").send(body);
+  });
 
   app.get("/api/status", () => {
     const status = host.status();
@@ -139,9 +210,35 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {
     const b = playPatchBody.safeParse(req.body);
     if (!b.success) return badRequest(reply, zodMessage(b.error));
-    if (!repo.setVodOffsetAdjust(req.params.id, b.data.vodOffsetAdjustSec)) return reply.code(404).send({ error: "no such play" });
-    return repo.getPlay(req.params.id, loadAppSettings(repo));
+    const { vodOffsetAdjustSec, revert, ...edits } = b.data;
+    const id = req.params.id;
+    if (!repo.getPlay(id)) return reply.code(404).send({ error: "no such play" });
+    if (vodOffsetAdjustSec !== undefined) repo.setVodOffsetAdjust(id, vodOffsetAdjustSec);
+    const set = Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined));
+    if (Object.keys(set).length > 0 || revert) repo.editPlay(id, set, revert ?? []);
+    return repo.getPlay(id, loadAppSettings(repo));
   });
+
+  app.delete<{ Params: { id: string } }>("/api/plays/:id", (req, reply) =>
+    repo.setDeleted(req.params.id, true) ? { ok: true } : reply.code(404).send({ error: "no such play" }),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/plays/:id/restore", (req, reply) =>
+    repo.setDeleted(req.params.id, false) ? repo.getPlay(req.params.id, loadAppSettings(repo)) : reply.code(404).send({ error: "no such play" }),
+  );
+
+  const transitions: Record<"approve" | "unapprove", { to: ReviewStatus; from: ReviewStatus[] }> = {
+    approve: { to: "approved", from: ["pending", "failed", "rejected"] },
+    unapprove: { to: "pending", from: ["approved", "failed"] },
+  };
+  for (const [action, t] of Object.entries(transitions)) {
+    app.post<{ Params: { id: string } }>(`/api/plays/:id/${action}`, (req, reply) => {
+      const r = repo.setReviewStatus(req.params.id, t.to, t.from);
+      if (r === "missing") return reply.code(404).send({ error: "no such play" });
+      if (r === "conflict") return reply.code(409).send({ error: `can't ${action} a play in this state` });
+      return repo.getPlay(req.params.id, loadAppSettings(repo));
+    });
+  }
 
   app.post<{ Params: { id: string } }>("/api/plays/:id/vod/recheck", async (req, reply) => {
     const play = repo.getPlay(req.params.id);

@@ -1,0 +1,96 @@
+/** Typed calls to the local app's API, authenticated with the token the page was served with. */
+import type { ProviderManifest, SettingValue } from "@stream-scrobbler/provider-api";
+import type { SettingState } from "./lib/provider-form.js";
+
+const token = document.querySelector<HTMLMetaElement>('meta[name="scrobbler-token"]')?.content ?? "";
+
+export class ApiError extends Error {}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: { "x-scrobbler-token": token, ...(body !== undefined && { "content-type": "application/json" }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const data: unknown = await res.json().catch(() => undefined);
+  if (!res.ok) {
+    const msg = typeof data === "object" && data !== null && "error" in data ? String(data.error) : `HTTP ${String(res.status)}`;
+    throw new ApiError(msg);
+  }
+  return data as T;
+}
+
+export type VodInfo =
+  | { status: "found"; videoId: string; timestampSec: number; url: string; note: string }
+  | { status: "pending" | "none" };
+
+export interface Play {
+  id: string;
+  providerId: string;
+  channel: string | null;
+  artist: string;
+  title: string;
+  album: string | null;
+  durationSec: number | null;
+  estimatedStart: number;
+  startApproximate: boolean;
+  detectedAt: number;
+  playedSec: number;
+  confirmations: number;
+  confirmed: boolean;
+  closed: boolean;
+  reviewStatus: "pending" | "approved" | "scrobbled" | "rejected" | "failed";
+  streamElapsedSec: number | null;
+  vodOffsetAdjustSec: number;
+  vod: VodInfo | null;
+  edited: string[];
+  detected: { artist: string; title: string; album: string | null; durationSec: number | null; estimatedStart: number };
+  eligibility: { eligible: boolean; reason: string };
+  deleted: boolean;
+}
+
+export interface PlayEdit {
+  artist?: string;
+  title?: string;
+  album?: string | null;
+  durationSec?: number | null;
+  estimatedStart?: number;
+  vodOffsetAdjustSec?: number;
+  revert?: string[];
+}
+
+export interface Status {
+  provider: { active: string | null; state: string; pause?: { reason: string; message: string; until: number | null }; problems?: { key: string; message: string }[] };
+  captureConfig: { sampleRate: number; channels: number; clipLengthSec: number; captureIntervalSec: number } | null;
+}
+
+export interface ProviderInfo {
+  packageName: string;
+  status: "loaded" | "failed";
+  id?: string;
+  error?: string;
+  manifest?: ProviderManifest;
+  active: boolean;
+  ready: boolean;
+  settings?: Record<string, SettingState>;
+  usage?: { today: number; total: number };
+}
+
+export type AppSettings = Record<string, number | Record<string, number>>;
+
+export const api = {
+  status: () => call<Status>("GET", "/api/status"),
+  plays: (filter: string) => call<Play[]>("GET", `/api/plays${filter === "all" ? "" : `?filter=${filter}`}`),
+  edit: (id: string, edit: PlayEdit) => call<Play>("PATCH", `/api/plays/${id}`, edit),
+  remove: (id: string) => call<unknown>("DELETE", `/api/plays/${id}`),
+  restore: (id: string) => call<Play>("POST", `/api/plays/${id}/restore`),
+  approve: (id: string) => call<Play>("POST", `/api/plays/${id}/approve`),
+  unapprove: (id: string) => call<Play>("POST", `/api/plays/${id}/unapprove`),
+  recheckVod: (id: string) => call<Play>("POST", `/api/plays/${id}/vod/recheck`),
+  providers: () => call<ProviderInfo[]>("GET", "/api/providers"),
+  setActive: (id: string | null) => call<unknown>("PUT", "/api/providers/active", { id }),
+  saveProviderSettings: (id: string, update: Record<string, SettingValue | null>) => call<unknown>("PUT", `/api/providers/${id}/settings`, update),
+  testProvider: () => call<{ kind: string; reason?: string; detail?: string; result?: { kind: string; reason?: string; message?: string } }>("POST", "/api/providers/active/test"),
+  settings: () => call<AppSettings>("GET", "/api/settings"),
+  saveSettings: (s: AppSettings) => call<AppSettings>("PUT", "/api/settings", s),
+};
