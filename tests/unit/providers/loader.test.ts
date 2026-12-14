@@ -53,7 +53,10 @@ afterAll(async () => {
 
 const noBundled = (name: string) => Promise.reject(Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }));
 
-async function loadOne(name: string, importBundled = noBundled): Promise<LoadedProvider> {
+async function loadOne(
+  name: string,
+  importBundled: (packageName: string) => Promise<unknown> = noBundled,
+): Promise<LoadedProvider> {
   const [result] = await loadProviders([name], { providerDir: dir, importBundled });
   if (!result) throw new Error("no result");
   return result;
