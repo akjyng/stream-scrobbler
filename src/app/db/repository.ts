@@ -43,6 +43,36 @@ export interface PlayRecord {
   readonly reviewStatus: ReviewStatus;
 }
 
+export interface VodRecord {
+  readonly streamId: string;
+  readonly userId: string;
+  readonly videoId?: string;
+  readonly status: "pending" | "found" | "none";
+  /** Lookups that got an answer from Twitch (errors don't count). */
+  readonly attempts: number;
+  readonly checkedAt: number;
+}
+
+interface VodRow {
+  stream_id: string;
+  user_id: string;
+  video_id: string | null;
+  status: VodRecord["status"];
+  attempts: number;
+  checked_at: number;
+}
+
+function toVod(r: VodRow): VodRecord {
+  return {
+    streamId: r.stream_id,
+    userId: r.user_id,
+    ...(r.video_id !== null && { videoId: r.video_id }),
+    status: r.status,
+    attempts: r.attempts,
+    checkedAt: r.checked_at,
+  };
+}
+
 interface PlayRow {
   id: string;
   provider_id: string;
@@ -207,6 +237,27 @@ export class Repository {
       .all(now - REOPEN_WINDOW_MS) as { engine_json: string; closed: number }[];
     const plays = rows.map((r) => ({ play: JSON.parse(r.engine_json) as Play, closed: r.closed === 1 }));
     return { open: plays.filter((p) => !p.closed).map((p) => p.play), recent: plays.filter((p) => p.closed).map((p) => p.play) };
+  }
+
+  getVod(streamId: string): VodRecord | undefined {
+    const row = this.db.prepare("SELECT stream_id, user_id, video_id, status, attempts, checked_at FROM vods WHERE stream_id = ?").get(streamId) as
+      | VodRow
+      | undefined;
+    return row ? toVod(row) : undefined;
+  }
+
+  setVod(v: VodRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO vods (stream_id, user_id, video_id, status, attempts, checked_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (stream_id) DO UPDATE SET user_id = excluded.user_id, video_id = excluded.video_id,
+           status = excluded.status, attempts = excluded.attempts, checked_at = excluded.checked_at`,
+      )
+      .run(v.streamId, v.userId, v.videoId ?? null, v.status, v.attempts, v.checkedAt);
+  }
+
+  listPendingVods(): VodRecord[] {
+    return (this.db.prepare("SELECT stream_id, user_id, video_id, status, attempts, checked_at FROM vods WHERE status = 'pending'").all() as unknown as VodRow[]).map(toVod);
   }
 
   getCachedDuration(key: string): { durationSec?: number; fetchedAt: number } | undefined {
