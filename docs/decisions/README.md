@@ -26,3 +26,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0018 | [Metadata lookup stays internal, not pluggable](0018-metadata-lookup-internal.md) | Accepted |
 | 0019 | [Repository layout: npm workspaces](0019-npm-workspaces.md) | Accepted |
 | 0020 | [Default daily cap for providers billed per request](0020-default-daily-cap.md) | Accepted |
+| 0021 | [Firefox support: capture the player element](0021-firefox-capture.md) | Accepted |

@@ -87,3 +87,46 @@ export function nextCaptureDelayMs(
       return Math.min(MAX_BACKOFF_MS, ctx.intervalSec * 1000 * 2 ** Math.max(0, ctx.failures - 1));
   }
 }
+
+export interface CaptureConfig {
+  readonly sampleRate: number;
+  readonly channels: 1 | 2;
+  readonly clipLengthSec: number;
+  readonly captureIntervalSec: number;
+}
+
+function isCaptureConfig(x: unknown): x is CaptureConfig {
+  if (!isObj(x)) return false;
+  const pos = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0;
+  return pos(x.sampleRate) && (x.channels === 1 || x.channels === 2) && pos(x.clipLengthSec) && pos(x.captureIntervalSec);
+}
+
+const UNREACHABLE = "can't reach the app: is it running?";
+
+/** Ask the app what to capture. Anything other than a config comes back as a verdict. */
+export async function fetchCaptureConfig(appUrl: string, token: string, fetchFn: typeof fetch): Promise<CaptureConfig | ClipVerdict> {
+  let res: Response;
+  try {
+    res = await fetchFn(new URL("/api/capture-config", appUrl).toString(), { headers: { "x-scrobbler-token": token } });
+  } catch {
+    return { kind: "retry", detail: UNREACHABLE };
+  }
+  if (res.status === 409) return { kind: "wait", until: undefined, detail: "no recognition provider is active in the app" };
+  if (res.status === 401 || res.status === 403) return { kind: "fatal", detail: "the app refused the pairing token: check the extension options" };
+  if (!res.ok) return { kind: "retry", detail: `capture config: HTTP ${String(res.status)}` };
+  const body: unknown = await res.json().catch(() => undefined);
+  return isCaptureConfig(body) ? body : { kind: "retry", detail: "the app sent an unexpected capture config" };
+}
+
+export async function uploadClip(
+  options: { readonly appUrl: string; readonly token: string; readonly clip: PcmClip; readonly channel?: string },
+  fetchFn: typeof fetch,
+): Promise<ClipVerdict> {
+  const req = buildClipRequest(options);
+  try {
+    const res = await fetchFn(req.url, req.init);
+    return interpretClipResponse(res.status, await res.json().catch(() => undefined));
+  } catch {
+    return { kind: "retry", detail: UNREACHABLE };
+  }
+}

@@ -117,6 +117,10 @@ Records are in `docs/decisions/`.
 4. The provider host checks the provider's limits (§7), calls the active provider, records an
    **observation** from the result and runs the confirmation engine. Clips are not stored.
 5. Capture stops when you click the button again, or close or navigate away from the tab.
+
+In Firefox, which has no tab capture API, a content script taps the Twitch player's `<video>`
+element with Web Audio instead, and the background script relays its requests to the app
+(record 0021). Steps 2–5 are otherwise the same, and both browsers share the capture loop.
    It pauses while no provider is active, or while the provider is rate-limited, out of
    quota or failing (§7).
 

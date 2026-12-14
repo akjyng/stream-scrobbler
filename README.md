@@ -44,22 +44,36 @@ the install command when one is missing) and don't stop the app.
 
 ## The browser extension
 ```bash
-npm run build:extension      # bundles into extension/dist
+npm run build:extension      # builds extension/dist/chrome and extension/dist/firefox
 ```
-1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**
-   and choose the `extension/dist` folder.
-2. The options page opens when you first click the toolbar button: enter the app address
-   (default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
-   **Save and test**.
-3. Open a Twitch channel page and click the toolbar button. The badge shows **ON** while it
-   listens; hover over the button to see the latest result. Click again to stop. It also
-   stops when you close the tab or leave the channel.
+The first time you click the toolbar button, the options page opens. Enter the app address
+(default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
+click **Save and test**.
 
-Capturing a tab mutes it in Chrome, so the extension plays the audio back to you. Clips are
-sent only to the local app; the app decides which recognition provider (if any) gets them.
+**Firefox (128 or later)**
+1. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick
+   `extension/dist/firefox/manifest.json`. A temporary add-on stays loaded until Firefox
+   closes.
+2. Open a Twitch channel, start the stream with sound on, and click the toolbar button.
+   Firefox asks for access to Twitch and the local app the first time: allow it, then click
+   the button again.
+3. Keep the Twitch player unmuted: the Firefox version records the player's own audio, so a
+   muted player gives silent clips. If the badge title says "click anywhere on the page",
+   click the page once so Firefox allows audio processing.
 
-Optional: set `SCROBBLER_EXTENSION_ID` in `.env` to the id shown on `chrome://extensions`, so
-the app accepts requests from that extension only.
+**Chrome (116 or later)**
+1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose
+   `extension/dist/chrome`.
+2. Open a Twitch channel and click the toolbar button.
+
+Either way, the badge shows **ON** while it listens; hover over the button for the latest
+result, and click again to stop. Capture also stops when you close the tab, leave the channel
+or reload the page. Clips go only to the local app, which decides which recognition provider
+(if any) gets them.
+
+Optional: set `SCROBBLER_EXTENSION_ID` in `.env` so the app accepts only your installation:
+the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
+`about:debugging` (it changes each time a temporary add-on is loaded).
 
 ## Development commands
 ```bash
