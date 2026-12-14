@@ -7,22 +7,25 @@ tracks to Last.fm.
 > Status: early development — project skeleton only; nothing functional yet.
 
 ## Requirements
-- Python 3.12+
+- Node.js 22+ (developed on 26) and npm
 - [gitleaks](https://github.com/gitleaks/gitleaks) (used by the pre-commit secret scan)
 
 ## Setup
 ```bash
 git clone <this repo> && cd stream-scrobbler
 git config core.hooksPath .githooks     # enable the gitleaks pre-commit hook
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+npm install
 cp .env.example .env                    # then fill in your API credentials
 ```
 
-## Running tests
+## Development commands
 ```bash
-.venv/bin/pytest            # unit tests; external APIs are mocked
-.venv/bin/pytest --live     # also run opt-in live checks (needs real credentials in .env)
+npm test             # unit tests (Vitest); external APIs are mocked
+npm run test:live    # opt-in live checks against real APIs (needs credentials in .env)
+npm run typecheck    # tsc --noEmit, strict mode
+npm run lint         # ESLint with type-aware typescript-eslint rules
+npm run check        # typecheck + lint + unit tests (run before committing)
+npm run build        # compile src/ to dist/
 ```
 
 ## Project docs

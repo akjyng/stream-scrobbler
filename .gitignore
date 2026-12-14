@@ -18,18 +18,15 @@ data/
 *.log
 logs/
 
-# Python / build output
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-build/
+# Node / build output
+node_modules/
 dist/
-*.egg-info/
-.pytest_cache/
-.coverage
-htmlcov/
-.ruff_cache/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+.eslintcache
+npm-debug.log*
 
 # Editors / OS
 .vscode/
