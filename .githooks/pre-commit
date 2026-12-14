@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Pre-commit secret scan. Enabled per clone with:  git config core.hooksPath .githooks
+set -euo pipefail
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks not found; install it (https://github.com/gitleaks/gitleaks) or the commit is blocked." >&2
+  exit 1
+fi
+# Scan only what is staged for this commit.
+exec gitleaks git --pre-commit --staged --redact --no-banner
