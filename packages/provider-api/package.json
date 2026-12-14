@@ -1,0 +1,22 @@
+{
+  "name": "@stream-scrobbler/provider-api",
+  "version": "1.0.0",
+  "description": "The contract between Stream Scrobbler and recognition provider plugins: types and the API version.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "src"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
