@@ -312,6 +312,11 @@ talking for 20 s mid-song produces a gap, not two entries. A play is *closed* wh
 - nothing has matched it for `playGapSec` (default 90 s), or its known duration has elapsed
   since `estimatedStart`, whichever comes first.
 
+A closed play stays **reopenable** for 15 minutes. A later match that belongs to it (same song
+key, implied start within tolerance) reopens it rather than creating a duplicate entry. This
+covers a play closed too early, typically because the reported duration was wrong. A play
+reopened after a duration close stops using its duration for closing.
+
 **Estimates on a play.**
 - `estimatedStart` is the median implied start of its observations. That is robust to one
   bad offset.
