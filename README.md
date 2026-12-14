@@ -8,8 +8,9 @@ local app on your machine. The app passes each clip to a pluggable recognition p
 groups repeated detections into one play per song, and keeps everything in a local
 SQLite database.
 
-> Status: early development. The local app (storage, recognition pipeline, HTTP API)
-> runs; the bundled provider, the extension and the review UI are not built yet.
+> Status: early development. The local app (storage, recognition pipeline, HTTP API), the
+> bundled AudD provider and a minimal capture extension exist; the review UI, Twitch VOD
+> links and Last.fm scrobbling are not built yet.
 
 ## Requirements
 - Node.js 22.13+ (developed on 26; uses the built-in `node:sqlite`) and npm
@@ -40,6 +41,25 @@ the `x-scrobbler-token` header.
 
 Providers listed in `providers.json` that can't be loaded are reported in the log (with
 the install command when one is missing) and don't stop the app.
+
+## The browser extension
+```bash
+npm run build:extension      # bundles into extension/dist
+```
+1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**
+   and choose the `extension/dist` folder.
+2. The options page opens when you first click the toolbar button: enter the app address
+   (default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
+   **Save and test**.
+3. Open a Twitch channel page and click the toolbar button. The badge shows **ON** while it
+   listens; hover over the button to see the latest result. Click again to stop. It also
+   stops when you close the tab or leave the channel.
+
+Capturing a tab mutes it in Chrome, so the extension plays the audio back to you. Clips are
+sent only to the local app; the app decides which recognition provider (if any) gets them.
+
+Optional: set `SCROBBLER_EXTENSION_ID` in `.env` to the id shown on `chrome://extensions`, so
+the app accepts requests from that extension only.
 
 ## Development commands
 ```bash
