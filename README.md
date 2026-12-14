@@ -42,6 +42,24 @@ the `x-scrobbler-token` header.
 Providers listed in `providers.json` that can't be loaded are reported in the log (with
 the install command when one is missing) and don't stop the app.
 
+## Recognition providers
+A provider identifies the song in each clip. **AudD** is built in: add its API token on the
+review page's **Providers** tab and choose **Use this provider**.
+
+Other providers are separate packages. To make one installable from the Providers tab, build it
+in a local folder and list that folder in `data/providers.json`:
+```json
+{
+  "providers": [],
+  "active": "audd",
+  "available": [{ "package": "provider-package-name", "source": "/path/to/the/provider", "name": "Provider name" }]
+}
+```
+Restart the app; the provider appears under **Available to install**. Installing copies the
+folder (install scripts don't run) and loads it at once. A provider runs with the app's own
+access, including your stored keys, so only install providers you trust. To suggest or
+contribute a provider, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Reviewing plays
 Open **http://127.0.0.1:8790/** in a browser (the address the app prints on start), or
 the extension's side panel (below). `npm start` builds the page first; if you start the
@@ -58,7 +76,8 @@ app another way, run `npm run build:ui` once.
     its length or 4 minutes).
   - The VOD link opens the broadcast at the song. Twitch may mute the music there, or the
     streamer may keep music out of VODs: the link still lands at the right time.
-- **Providers** activates a provider, tests it (one request) and edits its settings.
+- **Providers** activates a provider, tests it (one request), edits its settings, and
+  installs providers listed as available.
   Secrets are never shown again once saved; leave the field blank to keep the stored one.
 - **Settings** changes capture, confirmation and timing settings.
 
@@ -158,3 +177,4 @@ npm run build        # compile src/ to dist/
 ## Project docs
 - `SPEC.md` — product specification (features, architecture, domain rules)
 - `docs/decisions/` — design decisions and their rationale
+- `CONTRIBUTING.md` — development workflow, and how to write or suggest a provider

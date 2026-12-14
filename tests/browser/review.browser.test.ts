@@ -37,6 +37,7 @@ function play(id: string, overrides: Partial<Play> = {}): Play {
 let browser: Browser;
 let page: Page | undefined;
 let repo: Repository;
+let host: ProviderHost;
 let baseUrl: string;
 let close: (() => Promise<void>) | undefined;
 let scrobbled: ScrobbleItem[] = [];
@@ -73,7 +74,7 @@ beforeEach(async () => {
       ],
     },
   });
-  const host = new ProviderHost({
+  host = new ProviderHost({
     loaded: [{ status: "loaded", packageName: "@stream-scrobbler/provider-fake", source: "bundled", provider: fake }],
     active: "fake", settingsStore: repo.providerSettings, usageStore: repo.usageStore, env: {},
     fetch: () => Promise.reject(new Error("offline")),
@@ -84,7 +85,16 @@ beforeEach(async () => {
   let isAllowedOrigin: (origin: string) => boolean = () => false;
   scrobbled = [];
   const lastfm = new LastfmService({ repo, api: fakeLastfm, newState: () => "browser-state" });
-  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm });
+  let installed = false;
+  const catalogue = {
+    available: () => [{ package: "scrobbler-provider-extra", name: "Extra provider", description: "Free, for tests", installed }],
+    install: () => {
+      installed = true;
+      host.addLoaded({ status: "loaded", packageName: "scrobbler-provider-extra", source: "provider-dir", provider: createFakeProvider({ manifest: { id: "extra", name: "Extra provider", official: false } }) });
+      return Promise.resolve({ ok: true as const, id: "extra" });
+    },
+  };
+  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -251,5 +261,34 @@ describe("review page: Last.fm", () => {
   it("asks to connect before scrobbling", async () => {
     await ui().getByRole("button", { name: "Approved", exact: true }).click();
     await expect.poll(() => ui().getByRole("region", { name: "Plays" }).textContent()).toContain("Not connected to Last.fm");
+  });
+});
+
+describe("review page: installing providers", () => {
+  it("installs an available provider after confirming, which then shows as installed and unofficial", async () => {
+    await ui().getByRole("button", { name: "Providers" }).click();
+    const available = ui().getByRole("region", { name: "Available providers" });
+    await expect.poll(() => available.textContent()).toContain("Extra provider");
+    let dialogText = "";
+    ui().once("dialog", (d) => {
+      dialogText = d.message();
+      void d.accept();
+    });
+    await available.getByRole("button", { name: "Install" }).click();
+    await expect.poll(() => available.textContent()).toContain("is installed");
+    expect(dialogText).toContain("Only install providers you trust");
+    const card = ui().getByRole("article", { name: "Extra provider" });
+    await expect.poll(() => card.textContent()).toContain("unofficial");
+    expect(await available.textContent()).toContain("Nothing else to install");
+  });
+
+  it("does nothing if the confirmation is cancelled", async () => {
+    await ui().getByRole("button", { name: "Providers" }).click();
+    const available = ui().getByRole("region", { name: "Available providers" });
+    await expect.poll(() => available.textContent()).toContain("Extra provider");
+    ui().once("dialog", (d) => void d.dismiss());
+    await available.getByRole("button", { name: "Install" }).click();
+    await ui().waitForTimeout(300);
+    expect(host.list().some((p) => p.id === "extra")).toBe(false);
   });
 });

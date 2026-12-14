@@ -29,7 +29,24 @@ export interface ServerDeps {
   /** Folder with the built review page (index.html, app.js, …). */
   readonly uiDir?: string;
   readonly lastfm?: LastfmService;
+  /** Providers listed as available in providers.json, installable from the page. */
+  readonly catalogue?: ProviderCatalogue;
 }
+
+export interface AvailableProviderInfo {
+  readonly package: string;
+  readonly name?: string;
+  readonly description?: string;
+  readonly installed: boolean;
+}
+
+export interface ProviderCatalogue {
+  available(): AvailableProviderInfo[];
+  /** Install a package listed as available, and load it. */
+  install(packageName: string): Promise<{ ok: true; id?: string; note?: string } | { ok: false; error: string }>;
+}
+
+const installBody = z.strictObject({ package: z.string().min(1).max(214) });
 
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 function escapeHtml(s: string): string {
@@ -305,6 +322,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.get("/api/providers", () => host.list());
+  app.get("/api/providers/available", () => deps.catalogue?.available() ?? []);
+  app.post("/api/providers/install", async (req, reply) => {
+    const b = installBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    if (!deps.catalogue) return badRequest(reply, "no providers are listed as available in providers.json");
+    const result = await deps.catalogue.install(b.data.package);
+    return result.ok ? result : reply.code(400).send({ error: result.error });
+  });
 
   app.put("/api/providers/active", async (req, reply) => {
     const b = activeBody.safeParse(req.body);

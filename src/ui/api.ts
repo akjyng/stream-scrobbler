@@ -89,6 +89,7 @@ export interface Status {
 export interface ProviderInfo {
   packageName: string;
   status: "loaded" | "failed";
+  source?: "provider-dir" | "bundled";
   id?: string;
   error?: string;
   manifest?: ProviderManifest;
@@ -96,6 +97,13 @@ export interface ProviderInfo {
   ready: boolean;
   settings?: Record<string, SettingState>;
   usage?: { today: number; total: number };
+}
+
+export interface AvailableProvider {
+  package: string;
+  name?: string;
+  description?: string;
+  installed: boolean;
 }
 
 export type AppSettings = Record<string, number | Record<string, number>>;
@@ -117,6 +125,8 @@ export const api = {
   lastfmConnect: () => call<{ url: string }>("POST", "/api/lastfm/connect"),
   lastfmDisconnect: () => call<unknown>("POST", "/api/lastfm/disconnect"),
   scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
+  availableProviders: () => call<AvailableProvider[]>("GET", "/api/providers/available"),
+  installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (s: AppSettings) => call<AppSettings>("PUT", "/api/settings", s),
 };

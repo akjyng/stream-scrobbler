@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseProviderConfig, serializeProviderConfig } from "../../../src/app/providers/config.js";
+import { BUILT_IN_PROVIDERS, parseProviderConfig, providersToLoad, serializeProviderConfig } from "../../../src/app/providers/config.js";
 
 describe("parseProviderConfig", () => {
   it("parses packages and the active provider", () => {
@@ -28,5 +28,40 @@ describe("parseProviderConfig", () => {
   it("round-trips through serializeProviderConfig", () => {
     const config = { providers: ["a", "@scope/b"], active: "b" };
     expect(parseProviderConfig(serializeProviderConfig(config))).toEqual({ ok: true, config });
+  });
+});
+
+describe("available providers (installable from the page)", () => {
+  it("parses local sources with an optional name and description", () => {
+    const text = JSON.stringify({
+      providers: [],
+      available: [{ package: "scrobbler-provider-x", source: "../provider-x", name: "X", description: "Free, unofficial" }],
+    });
+    expect(parseProviderConfig(text)).toEqual({
+      ok: true,
+      config: { providers: [], active: null, available: [{ package: "scrobbler-provider-x", source: "../provider-x", name: "X", description: "Free, unofficial" }] },
+    });
+  });
+
+  it.each([
+    ["a URL source", { package: "p", source: "https://example.com/p.tgz" }],
+    ["a git source", { package: "p", source: "git+ssh://host/p.git" }],
+    ["an npm spec source", { package: "p", source: "p@1.0.0" }],
+    ["a bad package name", { package: "../p", source: "/abs/p" }],
+    ["an unknown key", { package: "p", source: "/abs/p", postinstall: "x" }],
+  ])("rejects %s (only local folders can be installed)", (_n, entry) => {
+    expect(parseProviderConfig(JSON.stringify({ providers: [], available: [entry] })).ok).toBe(false);
+  });
+
+  it("round-trips the available list", () => {
+    const config = { providers: ["a"], active: null, available: [{ package: "p", source: "/abs/p" }] };
+    expect(parseProviderConfig(serializeProviderConfig(config))).toEqual({ ok: true, config });
+  });
+});
+
+describe("providersToLoad", () => {
+  it("always loads the built-in providers first, then the listed ones, without duplicates", () => {
+    expect(providersToLoad({ providers: ["x", "@stream-scrobbler/provider-audd"], active: null })).toEqual(["@stream-scrobbler/provider-audd", "x"]);
+    expect(providersToLoad({ providers: [], active: null })).toEqual(BUILT_IN_PROVIDERS);
   });
 });

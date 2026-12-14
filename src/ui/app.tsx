@@ -471,7 +471,7 @@ function ProvidersView() {
   return (
     <section aria-label="Providers">
       <p class="muted">
-        Recognition providers are listed in <code>data/providers.json</code>. Only one is active at a time.
+        Only one provider is active at a time. Built-in providers come with the app; others can be installed below.
       </p>
       {message !== undefined && (
         <p class="message" role="status">
@@ -484,6 +484,7 @@ function ProvidersView() {
           <header>
             <h3>
               {p.manifest?.name ?? p.packageName} {p.active && <span class="badge ok">active</span>}{" "}
+              {p.source === "bundled" && <span class="badge">built in</span>}{" "}
               {p.manifest && !p.manifest.official && <span class="badge warn">unofficial</span>}
             </h3>
             <small>
@@ -526,6 +527,66 @@ function ProvidersView() {
           )}
         </article>
       ))}
+      <AvailableProviders onInstalled={reload} />
+    </section>
+  );
+}
+
+function AvailableProviders({ onInstalled }: { onInstalled: () => void }) {
+  const { data, reload } = usePoll(api.availableProviders, [], true);
+  const [busy, setBusy] = useState<string>();
+  const [message, setMessage] = useState<string>();
+  const notInstalled = data?.filter((a) => !a.installed) ?? [];
+
+  const install = (a: { package: string; name?: string }) => {
+    const label = a.name ?? a.package;
+    const ok = window.confirm(
+      `Install ${label}?\n\nA provider runs inside the app with the same access as the app itself, including your stored keys and Last.fm sign-in. Only install providers you trust.`,
+    );
+    if (!ok) return;
+    setBusy(a.package);
+    setMessage(`Installing ${label}…`);
+    api.installProvider(a.package).then(
+      (r) => {
+        setBusy(undefined);
+        setMessage(r.note ?? `${label} is installed. Choose "Use this provider" above to switch to it.`);
+        reload();
+        onInstalled();
+      },
+      (e: unknown) => {
+        setBusy(undefined);
+        setMessage(`Not installed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+
+  return (
+    <section aria-label="Available providers">
+      <h2>Available to install</h2>
+      {message !== undefined && (
+        <p class="message" role="status">
+          {message}
+        </p>
+      )}
+      {notInstalled.length === 0 ? (
+        <p class="muted">
+          Nothing else to install. To make a provider installable here, add its folder to the <code>available</code> list in{" "}
+          <code>data/providers.json</code> (see the README); to suggest or contribute one, see CONTRIBUTING.md.
+        </p>
+      ) : (
+        notInstalled.map((a) => (
+          <article key={a.package} class="provider" aria-label={a.name ?? a.package}>
+            <header>
+              <h3>{a.name ?? a.package}</h3>
+              <small>{a.package}</small>
+            </header>
+            {a.description !== undefined && <p>{a.description}</p>}
+            <button type="button" class="primary" disabled={busy !== undefined} onClick={() => install(a)}>
+              {busy === a.package ? "Installing…" : "Install"}
+            </button>
+          </article>
+        ))
+      )}
     </section>
   );
 }
