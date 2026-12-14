@@ -254,7 +254,7 @@ identifies whole recordings from their start, so it can't serve this use.
 - Manifest:
   - audio: 44.1 kHz mono, clip 5–12 s (default 10);
   - `minIntervalSec` 15, `billing: "per-request"`;
-  - one required `secret` setting (API token) and an optional daily cap;
+  - one required `secret` setting (API token);
   - capabilities: `songOffset` and `duration`.
 - It encodes the PCM as WAV in memory and posts it with `return=apple_music,spotify` for
   duration. It maps responses as follows:
@@ -404,7 +404,10 @@ is not.
   unavailable" errors. The back-off logic is pure and tested with fake timers.
 - **Provider limits (enforced by the host, not trusted to the provider).**
   - Never call more often than `minIntervalSec`.
-  - Stop at `maxPerHour`/`maxPerDay` (or your lower daily cap).
+  - Stop at `maxPerHour`/`maxPerDay`, or at your own daily cap for that provider if lower.
+    The daily cap is a core setting kept per provider, so every provider gets one without
+    declaring it. Hourly and daily windows are rolling (last 60 minutes, last 24 hours).
+  - The capture interval is never shorter than the clip length (no overlapping clips).
   - A clip arriving early is dropped, not queued.
   - Clips are never retried: a stale clip is worth little, and the next one is coming.
 - **Provider errors.**
