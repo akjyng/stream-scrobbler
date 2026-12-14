@@ -233,22 +233,39 @@ provider or settings change.
   inside the app's data folder (`data/providers/`, a plain npm project, git-ignored), so they
   never become dependencies of the core: `cd data/providers && npm install <package or path>`.
   Bundled providers (`provider-audd`, `provider-fake`) resolve from the core's own workspace.
-- `data/providers.json` lists the packages to load, and which one is active:
+- **Built-in providers** (`provider-audd`) are always loaded. `data/providers.json` lists any
+  other packages to load, which provider is active, and optionally local provider folders that
+  the review page may install:
   ```json
-  { "providers": ["@stream-scrobbler/provider-audd"], "active": "audd" }
+  {
+    "providers": ["some-provider"],
+    "active": "audd",
+    "available": [{ "package": "some-provider", "source": "../some-provider", "name": "Some provider", "description": "…" }]
+  }
   ```
-  A fresh install lists the bundled AudD provider, with nothing active until it's configured.
-  The fake provider is never listed by default.
+  A fresh install lists nothing, with nothing active until a provider is configured. The fake
+  provider is never loaded by default.
+- **Installing from the page.** The Providers page lists `available` entries with an Install
+  button (after a warning about trust). Installing runs
+  `npm install --install-links --ignore-scripts` with the folder in the provider directory: a
+  copy (later edits to the folder never reach the app without a reinstall), no install
+  scripts, nothing downloaded for the provider itself. The package name in the folder must
+  match the entry. The package is then added to `providers` and loaded without a restart.
+  `source` must be a local path (absolute, `./` or `../`, relative to the data directory): only
+  someone who can edit the file can make code installable, never the page itself.
 - At startup the host imports each listed package (provider directory first, then the core's
   workspace). It validates the manifest (zod), checks `apiVersion` and checks that ids are
   unique. A provider that fails any check is shown in the UI with the reason and is otherwise
   ignored; one bad provider never stops the app.
-- Changing the list requires a restart. Changing the active provider or its settings does not.
+- Editing the list by hand requires a restart; installing from the page doesn't (reinstalling
+  a provider that's already loaded does, because Node caches loaded modules). Changing the
+  active provider or its settings never does.
 - **Trust.** A provider runs in-process with the same permissions as the app: it can read your
   settings and files and make network calls. Installing one means trusting it like any npm
   package. The app doesn't sandbox providers. The UI marks providers whose manifest says
   `official: false`.
-- **No remote install.** The app never downloads or installs provider code itself (see §13).
+- **No remote install.** The app never downloads provider code from the internet; it only
+  installs local folders listed in `providers.json` (see §13).
 
 ### 3.5 Bundled provider: AudD
 `@stream-scrobbler/provider-audd` uses AudD's standard recognition endpoint (one request per
@@ -575,10 +592,11 @@ settings in SQLite (editable in the UI, including per-provider settings):
 4. ~~Twitch `muted_segments` offsets~~: not available with an app access token (record 0022).
 5. Last.fm's exact limit on old scrobble timestamps.
 
-## 13. Future: installing providers from inside the app
+## 13. Future: installing providers from the internet
 
-Not in this version. It would let the settings page find, download and install provider
-packages, or load provider code from a URL. Risks to solve first:
+Installing local folders listed in `providers.json` is supported (§3.4). Not in this version:
+letting the settings page find, download and install provider packages from a registry, or
+load provider code from a URL. Risks to solve first:
 - **Arbitrary code execution.** A provider runs with the app's full permissions (files,
   network, stored secrets including the Last.fm session), so a malicious or compromised package
   gets all of it.
