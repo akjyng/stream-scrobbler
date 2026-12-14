@@ -75,6 +75,11 @@ const MIGRATIONS: readonly string[] = [
     checked_at INTEGER NOT NULL
   );
   `,
+  // 3: reviewer edits (kept apart from what the engine detected) and soft delete
+  `
+  ALTER TABLE plays ADD COLUMN edits_json TEXT;
+  ALTER TABLE plays ADD COLUMN deleted_at INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

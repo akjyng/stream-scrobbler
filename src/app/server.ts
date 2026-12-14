@@ -7,7 +7,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
-import type { Repository } from "./db/repository.js";
+import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
 
@@ -36,12 +36,21 @@ const clipHeaders = z.object({
 });
 
 const playsQuery = z.object({
-  filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed"]).optional(),
+  filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed", "deleted"]).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
 });
 
 const activeBody = z.object({ id: z.string().min(1).nullable() });
-const playPatchBody = z.strictObject({ vodOffsetAdjustSec: z.number().min(-3600).max(3600) });
+const text = z.string().trim().min(1).max(1000);
+const playPatchBody = z.strictObject({
+  artist: text.optional(),
+  title: text.optional(),
+  album: z.string().trim().max(1000).nullable().optional(),
+  durationSec: z.number().positive().max(86_400).nullable().optional(),
+  estimatedStart: z.number().int().positive().optional(),
+  vodOffsetAdjustSec: z.number().min(-3600).max(3600).optional(),
+  revert: z.array(z.enum(EDITABLE_FIELDS as [EditableField, ...EditableField[]])).optional(),
+});
 const settingsBody = z.record(z.string(), z.unknown());
 
 function digest(s: string): Buffer {
@@ -139,9 +148,35 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {
     const b = playPatchBody.safeParse(req.body);
     if (!b.success) return badRequest(reply, zodMessage(b.error));
-    if (!repo.setVodOffsetAdjust(req.params.id, b.data.vodOffsetAdjustSec)) return reply.code(404).send({ error: "no such play" });
-    return repo.getPlay(req.params.id, loadAppSettings(repo));
+    const { vodOffsetAdjustSec, revert, ...edits } = b.data;
+    const id = req.params.id;
+    if (!repo.getPlay(id)) return reply.code(404).send({ error: "no such play" });
+    if (vodOffsetAdjustSec !== undefined) repo.setVodOffsetAdjust(id, vodOffsetAdjustSec);
+    const set = Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined));
+    if (Object.keys(set).length > 0 || revert) repo.editPlay(id, set, revert ?? []);
+    return repo.getPlay(id, loadAppSettings(repo));
   });
+
+  app.delete<{ Params: { id: string } }>("/api/plays/:id", (req, reply) =>
+    repo.setDeleted(req.params.id, true) ? { ok: true } : reply.code(404).send({ error: "no such play" }),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/plays/:id/restore", (req, reply) =>
+    repo.setDeleted(req.params.id, false) ? repo.getPlay(req.params.id, loadAppSettings(repo)) : reply.code(404).send({ error: "no such play" }),
+  );
+
+  const transitions: Record<"approve" | "unapprove", { to: ReviewStatus; from: ReviewStatus[] }> = {
+    approve: { to: "approved", from: ["pending", "failed", "rejected"] },
+    unapprove: { to: "pending", from: ["approved", "failed"] },
+  };
+  for (const [action, t] of Object.entries(transitions)) {
+    app.post<{ Params: { id: string } }>(`/api/plays/:id/${action}`, (req, reply) => {
+      const r = repo.setReviewStatus(req.params.id, t.to, t.from);
+      if (r === "missing") return reply.code(404).send({ error: "no such play" });
+      if (r === "conflict") return reply.code(409).send({ error: `can't ${action} a play in this state` });
+      return repo.getPlay(req.params.id, loadAppSettings(repo));
+    });
+  }
 
   app.post<{ Params: { id: string } }>("/api/plays/:id/vod/recheck", async (req, reply) => {
     const play = repo.getPlay(req.params.id);

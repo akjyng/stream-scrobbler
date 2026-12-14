@@ -228,3 +228,91 @@ describe("server: play VOD actions", () => {
   });
 });
 
+
+describe("server: review actions", () => {
+  async function withPlay() {
+    const ctx = await setup({
+      script: [
+        { kind: "match", track: { artist: "A", title: "T", album: "Al", songOffsetSec: 20, durationSec: 200 } },
+        { kind: "match", track: { artist: "A", title: "T", album: "Al", songOffsetSec: 51, durationSec: 200 } },
+      ],
+    });
+    await ctx.app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(ctx.now - 31_000), payload: pcmBody(1) });
+    await ctx.app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(ctx.now), payload: pcmBody(1) });
+    const [play] = (await ctx.app.inject({ method: "GET", url: "/api/plays", headers: auth })).json<{ id: string; estimatedStart: number }[]>();
+    if (!play) throw new Error("no play");
+    return { ...ctx, play };
+  }
+  const get = async (app: Awaited<ReturnType<typeof setup>>["app"], url: string) => (await app.inject({ method: "GET", url, headers: auth })).json<Record<string, unknown>[]>();
+
+  it("edits metadata and start time, keeps the detected values, and the edits survive engine updates", async () => {
+    const { app, play, repo } = await withPlay();
+    const newStart = play.estimatedStart - 5000;
+    const r = await app.inject({ method: "PATCH", url: `/api/plays/${play.id}`, headers: auth, payload: { artist: "Artist Fixed", album: null, durationSec: 210, estimatedStart: newStart } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({
+      artist: "Artist Fixed", title: "T", album: null, durationSec: 210, estimatedStart: newStart,
+      edited: ["album", "artist", "durationSec", "estimatedStart"],
+      detected: { artist: "A", album: "Al", durationSec: 200, estimatedStart: play.estimatedStart },
+    });
+    // the engine saves the play again (e.g. a later match): edits stay
+    const engineState = repo.loadEngineState(Date.now());
+    const open = engineState.open[0];
+    if (open) repo.upsertPlay(open, {});
+    expect((await get(app, "/api/plays"))[0]).toMatchObject({ artist: "Artist Fixed", durationSec: 210 });
+  });
+
+  it("reverts an edit with revert", async () => {
+    const { app, play } = await withPlay();
+    await app.inject({ method: "PATCH", url: `/api/plays/${play.id}`, headers: auth, payload: { artist: "X" } });
+    const r = await app.inject({ method: "PATCH", url: `/api/plays/${play.id}`, headers: auth, payload: { revert: ["artist"] } });
+    expect(r.json()).toMatchObject({ artist: "A", edited: [] });
+  });
+
+  it.each([
+    [{ artist: "" }],
+    [{ title: "x".repeat(1001) }],
+    [{ durationSec: -1 }],
+    [{ estimatedStart: "yesterday" }],
+    [{ colour: "red" }],
+    [{ revert: ["colour"] }],
+  ])("rejects an invalid edit %j", async (payload) => {
+    const { app, play } = await withPlay();
+    expect((await app.inject({ method: "PATCH", url: `/api/plays/${play.id}`, headers: auth, payload })).statusCode).toBe(400);
+  });
+
+  it("deletes a play (hidden from lists) and restores it", async () => {
+    const { app, play } = await withPlay();
+    expect((await app.inject({ method: "DELETE", url: `/api/plays/${play.id}`, headers: auth })).statusCode).toBe(200);
+    expect(await get(app, "/api/plays")).toHaveLength(0);
+    expect(await get(app, "/api/plays?filter=deleted")).toHaveLength(1);
+    expect((await app.inject({ method: "POST", url: `/api/plays/${play.id}/restore`, headers: auth })).statusCode).toBe(200);
+    expect(await get(app, "/api/plays")).toHaveLength(1);
+    expect((await app.inject({ method: "DELETE", url: "/api/plays/nope", headers: auth })).statusCode).toBe(404);
+  });
+
+  it("approves and un-approves, and the filters follow", async () => {
+    const { app, play } = await withPlay();
+    expect(await get(app, "/api/plays?filter=pending")).toHaveLength(1);
+    const a = await app.inject({ method: "POST", url: `/api/plays/${play.id}/approve`, headers: auth });
+    expect(a.json()).toMatchObject({ reviewStatus: "approved" });
+    expect(await get(app, "/api/plays?filter=pending")).toHaveLength(0);
+    expect(await get(app, "/api/plays?filter=approved")).toHaveLength(1);
+    const u = await app.inject({ method: "POST", url: `/api/plays/${play.id}/unapprove`, headers: auth });
+    expect(u.json()).toMatchObject({ reviewStatus: "pending" });
+  });
+
+  it("can approve an unconfirmed play (the reviewer's call), which then leaves the unconfirmed filter", async () => {
+    const ctx = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });
+    await ctx.app.inject({ method: "POST", url: "/api/clips", headers: clipHeaders(ctx.now), payload: pcmBody(1) });
+    const [play] = await get(ctx.app, "/api/plays?filter=unconfirmed");
+    await ctx.app.inject({ method: "POST", url: `/api/plays/${String(play?.id)}/approve`, headers: auth });
+    expect(await get(ctx.app, "/api/plays?filter=unconfirmed")).toHaveLength(0);
+    expect(await get(ctx.app, "/api/plays?filter=approved")).toHaveLength(1);
+  });
+
+  it("shows Last.fm eligibility with a reason", async () => {
+    const { app } = await withPlay();
+    expect((await get(app, "/api/plays"))[0]).toMatchObject({ eligibility: { eligible: false, reason: expect.stringContaining("needs 100 s") as string } });
+  });
+});
