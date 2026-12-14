@@ -4,8 +4,9 @@ import { defineConfig } from "vitest/config";
 // so tests run against source without building dist/ first.
 const resolve = { conditions: ["source"] };
 
-// Two projects: "unit" (default, external APIs mocked) and "live" (opt-in, real APIs).
-// `npm test` runs unit only; `npm run test:live` runs live checks with LIVE=1.
+// Projects: "unit" (default, external APIs mocked), "live" (opt-in, real APIs, LIVE=1) and
+// "browser" (opt-in, the review page in headless Chromium, BROWSER=1).
+// `npm test` runs unit only; `npm run test:live` and `npm run test:browser` run the others.
 export default defineConfig({
   resolve,
   ssr: { resolve: { conditions: ["source"], externalConditions: ["source"] } },
@@ -18,6 +19,10 @@ export default defineConfig({
       {
         extends: true,
         test: { name: "live", include: process.env.LIVE ? ["tests/live/**/*.test.ts", "packages/*/test-live/**/*.test.ts"] : [] },
+      },
+      {
+        extends: true,
+        test: { name: "browser", include: process.env.BROWSER ? ["tests/browser/**/*.test.ts"] : [], testTimeout: 20_000, hookTimeout: 60_000 },
       },
     ],
     passWithNoTests: true,

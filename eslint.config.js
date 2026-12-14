@@ -15,6 +15,8 @@ export default tseslint.config(
     rules: {
       // Allow `const { omitted, ...rest } = obj` to drop fields without renaming tricks.
       "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }],
+      // Allow JSX event handlers like onClick={() => setOpen(false)}.
+      "@typescript-eslint/no-confusing-void-expression": ["error", { ignoreArrowShorthand: true }],
     },
   },
   { files: ["**/*.js", "**/*.mjs"], ...tseslint.configs.disableTypeChecked },

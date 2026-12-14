@@ -1,0 +1,211 @@
+/**
+ * Browser tests for the review page: a real app on a random port, seeded plays, and headless
+ * Chromium (Playwright) using the page like a person would. Run with `npm run test:browser`
+ * (needs `npx playwright install chromium` once).
+ */
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createFakeProvider } from "@stream-scrobbler/provider-fake";
+import { openDatabase } from "../../src/app/db/database.js";
+import { Repository } from "../../src/app/db/repository.js";
+import { RecognitionPipeline } from "../../src/app/pipeline.js";
+import { ProviderHost } from "../../src/app/providers/host.js";
+import { buildServer } from "../../src/app/server.js";
+import { originChecker } from "../../src/app/config.js";
+import { loadAppSettings } from "../../src/app/app-settings.js";
+import { DEFAULT_PLAY_SETTINGS, type Play } from "../../src/core/plays.js";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const NOW = Date.now();
+
+function play(id: string, overrides: Partial<Play> = {}): Play {
+  const start = NOW - 10 * 60_000;
+  return {
+    id, songKey: `t:${id}`, providerId: "fake",
+    track: { artist: "Daft Punk", title: `Song ${id}`, album: "Discovery", durationSec: 200 },
+    observationIds: ["o1", "o2", "o3"], impliedStarts: [start], estimatedStart: start, startApproximate: false,
+    detectedAt: start + 30_000, heardFrom: start + 30_000, heardUntil: start + 190_000, lastMatchAt: start + 180_000,
+    confirmed: true, closed: true, closedReason: "duration", closedAt: start + 210_000, ignoreDuration: false,
+    ...overrides,
+  };
+}
+
+let browser: Browser;
+let page: Page | undefined;
+let repo: Repository;
+let baseUrl: string;
+let close: (() => Promise<void>) | undefined;
+
+beforeAll(async () => {
+  execFileSync("node", ["scripts/build-ui.mjs"], { cwd: ROOT });
+  browser = await chromium.launch();
+}, 60_000);
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  await close?.();
+  repo = new Repository(openDatabase(":memory:"));
+  const fake = createFakeProvider({
+    manifest: {
+      name: "Fake provider",
+      settings: [
+        { key: "apiToken", label: "API token", required: true, type: "secret" },
+        { key: "region", label: "Region", required: false, type: "string", default: "us" },
+        { key: "clip", label: "Clip length", required: false, type: "number", min: 3, max: 12, default: 8 },
+        { key: "fast", label: "Fast mode", required: false, type: "boolean" },
+        { key: "quality", label: "Quality", required: true, type: "select", options: [{ value: "lo", label: "Low" }, { value: "hi", label: "High" }], default: "lo" },
+      ],
+    },
+  });
+  const host = new ProviderHost({
+    loaded: [{ status: "loaded", packageName: "@stream-scrobbler/provider-fake", source: "bundled", provider: fake }],
+    active: "fake", settingsStore: repo.providerSettings, usageStore: repo.usageStore, env: {},
+    fetch: () => Promise.reject(new Error("offline")),
+    capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => undefined,
+  });
+  const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
+  // The port is only known after listen; the page's own origin must be allowed, as in the real app.
+  let isAllowedOrigin: (origin: string) => boolean = () => false;
+  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test" });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = app.server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  isAllowedOrigin = originChecker({ port, extensionId: undefined });
+  baseUrl = `http://127.0.0.1:${String(port)}`;
+  close = async () => {
+    await app.close();
+  };
+
+  const stream = { id: "s1", userId: "u1", login: "chan", startedAt: NOW - 3_600_000 };
+  repo.upsertPlay(play("a"), { channel: "chan", stream });
+  repo.upsertPlay(play("b", { estimatedStart: NOW - 5 * 60_000 }), { channel: "chan" });
+  repo.upsertPlay(play("c", { confirmed: false, observationIds: ["o9"], estimatedStart: NOW - 2 * 60_000 }), { channel: "chan" });
+  repo.setVod({ streamId: "s1", userId: "u1", videoId: "777", status: "found", attempts: 1, checkedAt: NOW });
+
+  await page?.close();
+  page = await browser.newPage();
+  await page.goto(baseUrl);
+});
+
+afterAll(async () => {
+  await close?.();
+});
+
+function ui(): Page {
+  if (!page) throw new Error("no page");
+  return page;
+}
+const row = (title: string) => ui().getByRole("listitem", { name: `Daft Punk – ${title}` });
+
+describe("review page: plays", () => {
+  it("lists confirmed plays to review, with eligibility and the VOD link", async () => {
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(await row("Song b").count()).toBe(1);
+    expect(await row("Song c").count()).toBe(0);
+    await expect.poll(() => row("Song a").textContent()).toContain("Can scrobble");
+    const link = row("Song a").getByRole("link", { name: /VOD at/ });
+    expect(await link.getAttribute("href")).toMatch(/^https:\/\/www\.twitch\.tv\/videos\/777\?t=/);
+    expect(await row("Song b").textContent()).toContain("no stream data");
+  });
+
+  it("shows single-match plays under Unconfirmed", async () => {
+    await ui().getByRole("button", { name: "Unconfirmed" }).click();
+    await expect.poll(() => row("Song c").count()).toBe(1);
+    expect(await row("Song c").textContent()).toContain("unconfirmed");
+  });
+
+  it("approves a play, which moves it to Approved, and un-approves it", async () => {
+    await row("Song a").getByRole("button", { name: "Approve" }).click();
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    expect(repo.getPlay("a")?.reviewStatus).toBe("approved");
+    await ui().getByRole("button", { name: "Approved", exact: true }).click();
+    await row("Song a").getByRole("button", { name: "Unapprove" }).click();
+    await expect.poll(() => repo.getPlay("a")?.reviewStatus).toBe("pending");
+  });
+
+  it("edits artist, title and length, marks the play edited, and undoes the edits", async () => {
+    await row("Song b").getByRole("button", { name: "Edit" }).click();
+    const form = ui().getByRole("form", { name: "Edit Daft Punk – Song b" });
+    await form.getByLabel("Title").fill("Harder, Better");
+    await form.getByLabel("Length (m:ss)").fill("3:45");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => row("Harder, Better").count()).toBe(1);
+    expect(await row("Harder, Better").textContent()).toContain("3:45");
+    expect(await row("Harder, Better").textContent()).toContain("edited");
+    expect(repo.getPlay("b")).toMatchObject({ title: "Harder, Better", durationSec: 225, detected: { title: "Song b" } });
+
+    await row("Harder, Better").getByRole("button", { name: "Edit" }).click();
+    await ui().getByRole("button", { name: "undo all edits" }).click();
+    await expect.poll(() => row("Song b").count()).toBe(1);
+    expect(repo.getPlay("b")?.edited).toEqual([]);
+  });
+
+  it("refuses an invalid edit with a message", async () => {
+    await row("Song b").getByRole("button", { name: "Edit" }).click();
+    const form = ui().getByRole("form", { name: "Edit Daft Punk – Song b" });
+    await form.getByLabel("Length (m:ss)").fill("three minutes");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await ui().getByRole("alert").textContent()).toContain("Length must look like 3:25");
+    expect(repo.getPlay("b")?.edited).toEqual([]);
+  });
+
+  it("deletes a play and restores it from Deleted", async () => {
+    await row("Song a").getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    await ui().getByRole("button", { name: "Deleted" }).click();
+    await row("Song a").getByRole("button", { name: "Restore" }).click();
+    await expect.poll(() => repo.getPlay("a")?.deleted).toBe(false);
+  });
+});
+
+describe("review page: providers and settings", () => {
+  it("renders a form from the provider's declared settings and saves it", async () => {
+    await ui().getByRole("button", { name: "Providers" }).click();
+    const form = ui().getByRole("form", { name: "Fake provider settings" });
+    await expect.poll(() => form.count()).toBe(1);
+    expect(await form.getByLabel("API token (required)").getAttribute("type")).toBe("password");
+    expect(await form.getByLabel("Region").inputValue()).toBe("us");
+    expect(await form.getByLabel("Clip length").getAttribute("type")).toBe("number");
+    expect(await form.getByLabel("Fast mode").getAttribute("type")).toBe("checkbox");
+    expect(await form.getByLabel("Quality (required)").inputValue()).toBe("lo");
+
+    await form.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => form.textContent()).toContain("required");
+    expect(repo.providerSettings.get("fake")).toEqual({});
+
+    await form.getByLabel("API token (required)").fill("secret-value-123");
+    await form.getByLabel("Clip length").fill("20");
+    await form.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => form.textContent()).toContain("must be at most 12");
+
+    await form.getByLabel("Clip length").fill("10");
+    await form.getByLabel("Fast mode").check();
+    await form.getByLabel("Quality (required)").selectOption("hi");
+    await form.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => repo.providerSettings.get("fake")).toEqual({ apiToken: "secret-value-123", clip: 10, fast: true, quality: "hi" });
+    expect(await ui().content()).not.toContain("secret-value-123");
+  });
+
+  it("saves app settings", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const input = ui().getByLabel("Capture interval (s)");
+    await expect.poll(() => input.inputValue()).toBe("30");
+    await input.fill("45");
+    await ui().getByRole("form", { name: "App settings" }).getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => loadAppSettings(repo).captureIntervalSec).toBe(45);
+  });
+
+  it("shows the provider status, including missing required settings", async () => {
+    await expect.poll(() => ui().getByRole("status").first().textContent()).toContain("fake: needs settings (apiToken");
+    await ui().getByRole("button", { name: "Providers" }).click();
+    const form = ui().getByRole("form", { name: "Fake provider settings" });
+    await form.getByLabel("API token (required)").fill("tok");
+    await form.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => ui().getByRole("status").first().textContent(), { timeout: 8000 }).toContain("fake: ready");
+  });
+});
