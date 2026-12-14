@@ -75,6 +75,18 @@ Optional: set `SCROBBLER_EXTENSION_ID` in `.env` so the app accepts only your in
 the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
 `about:debugging` (it changes each time a temporary add-on is loaded).
 
+## Twitch stream times and VOD links
+With `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env` (create an application at
+https://dev.twitch.tv/console/apps, client type *Confidential*), each play records the
+Twitch stream it was heard on, how far into the broadcast the song started, and a link to
+that moment in the channel's VOD (when the channel keeps VODs). Twitch often mutes copyrighted
+music in VODs, so a link can land on a silent section.
+
+The link aims 10 seconds before the song (`vodOffsetSec`, after subtracting
+`streamLatencySec`, 5 s by default). Change either with `PUT /api/settings`, or shift one play's
+link with `PATCH /api/plays/<id>` and `{"vodOffsetAdjustSec": 15}`. If a VOD wasn't found
+yet or was deleted, `POST /api/plays/<id>/vod/recheck` looks again.
+
 ## Development commands
 ```bash
 npm test             # unit tests (Vitest); external APIs are mocked

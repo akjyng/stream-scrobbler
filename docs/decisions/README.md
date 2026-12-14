@@ -27,3 +27,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0019 | [Repository layout: npm workspaces](0019-npm-workspaces.md) | Accepted |
 | 0020 | [Default daily cap for providers billed per request](0020-default-daily-cap.md) | Accepted |
 | 0021 | [Firefox support: capture the player element](0021-firefox-capture.md) | Accepted |
+| 0022 | [No muted-segment detection with an app access token](0022-vod-muted-segments.md) | Accepted |
