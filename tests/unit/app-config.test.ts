@@ -73,3 +73,19 @@ describe("dailyCapFor", () => {
     expect(dailyCapFor(DEFAULT_APP_SETTINGS, "x", undefined)).toBeUndefined();
   });
 });
+
+describe("Firefox extensions", () => {
+  const ff = "moz-extension://0b7e7a6c-3d1f-4e2a-9c55-1f2e3d4c5b6a";
+  it("allows any Firefox extension origin when no id is configured", () => {
+    const allowed = originChecker({ port: 8790, extensionId: undefined });
+    expect(allowed(ff)).toBe(true);
+    expect(allowed("moz-extension://not-a-uuid")).toBe(false);
+  });
+  it("accepts a Firefox internal UUID as the configured id, case-insensitively", () => {
+    const c = loadConfig({ SCROBBLER_EXTENSION_ID: "0B7E7A6C-3D1F-4E2A-9C55-1F2E3D4C5B6A" });
+    const allowed = originChecker({ port: 8790, extensionId: c.extensionId });
+    expect(allowed(ff)).toBe(true);
+    expect(allowed("moz-extension://11111111-2222-3333-4444-555555555555")).toBe(false);
+    expect(allowed("chrome-extension://abcdefghijklmnopabcdefghijklmnop")).toBe(false);
+  });
+});
