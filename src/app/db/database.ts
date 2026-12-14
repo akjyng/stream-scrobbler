@@ -80,6 +80,11 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE plays ADD COLUMN edits_json TEXT;
   ALTER TABLE plays ADD COLUMN deleted_at INTEGER;
   `,
+  // 4: scrobbling: why a play was rejected/failed or is waiting, and when it was scrobbled
+  `
+  ALTER TABLE plays ADD COLUMN review_note TEXT;
+  ALTER TABLE plays ADD COLUMN scrobbled_at INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
