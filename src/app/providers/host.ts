@@ -33,6 +33,13 @@ export interface ProviderSettingsStore {
   set(providerId: string, settings: Readonly<Record<string, SettingValue>>): void;
 }
 
+/** Persists provider calls so limits and usage counts survive restarts. */
+export interface UsageStore {
+  /** Calls in the 24 hours before `now` (ascending) and the all-time total. */
+  load(providerId: string, now: number): { log: number[]; total: number };
+  record(providerId: string, at: number): void;
+}
+
 type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface HostOptions {
@@ -40,6 +47,8 @@ export interface HostOptions {
   /** Id of the active provider from the provider config, if any. */
   readonly active: string | null;
   readonly settingsStore: ProviderSettingsStore;
+  /** Optional persistence for call history; without it, usage resets on restart. */
+  readonly usageStore?: UsageStore;
   readonly env: Env;
   readonly fetch: typeof fetch;
   readonly capturePrefs: () => CapturePreferences;
@@ -158,6 +167,7 @@ export class ProviderHost {
 
     usage.log = recordCall(usage.log, now);
     usage.total += 1;
+    this.options.usageStore?.record(id, now);
 
     const result = await this.call(id, provider, settings.values, clip);
     this.pause = nextPauseState(this.pause, result, this.now(), this.options.random ? { random: this.options.random } : {});
@@ -276,7 +286,7 @@ export class ProviderHost {
       }
       const { manifest } = entry.provider;
       const stored = this.options.settingsStore.get(manifest.id);
-      const usage = this.usage.get(manifest.id);
+      const usage = this.usageFor(manifest.id);
       const dayStart = startOfUtcDay(this.now());
       return {
         packageName: entry.packageName,
@@ -287,7 +297,7 @@ export class ProviderHost {
         active: manifest.id === this.activeId,
         ready: resolveSettings(manifest.id, manifest.settings, stored, this.options.env).ok,
         settings: describeSettings(manifest.id, manifest.settings, stored, this.options.env),
-        usage: { today: usage ? usage.log.filter((t) => t >= dayStart).length : 0, total: usage?.total ?? 0 },
+        usage: { today: usage.log.filter((t) => t >= dayStart).length, total: usage.total },
       };
     });
   }
@@ -300,7 +310,7 @@ export class ProviderHost {
   private usageFor(id: string): Usage {
     let u = this.usage.get(id);
     if (!u) {
-      u = { log: [], total: 0 };
+      u = this.options.usageStore?.load(id, this.now()) ?? { log: [], total: 0 };
       this.usage.set(id, u);
     }
     return u;

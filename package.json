@@ -30,6 +30,7 @@
     "packages/*"
   ],
   "dependencies": {
+    "fastify": "5.12.9",
     "zod": "4.6.7"
   }
 }

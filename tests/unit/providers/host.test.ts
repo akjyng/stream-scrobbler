@@ -242,3 +242,25 @@ describe("ProviderHost: active provider and listing", () => {
     expect(host.captureConfig()).toEqual({ sampleRate: 16000, channels: 1, clipLengthSec: 10, captureIntervalSec: 30 });
   });
 });
+
+describe("ProviderHost: persisted usage", () => {
+  it("restores call history from the usage store, so limits survive a restart", async () => {
+    const calls: { id: string; at: number }[] = [];
+    const usageStore = {
+      load: (id: string, now: number) => {
+        const log = calls.filter((c) => c.id === id && c.at > now - 86_400_000).map((c) => c.at);
+        return { log, total: calls.filter((c) => c.id === id).length };
+      },
+      record: (id: string, at: number) => void calls.push({ id, at }),
+    };
+    const first = setup({}, { usageStore, userDailyCap: () => 1 });
+    await first.host.recognise(first.clip());
+    expect(calls).toHaveLength(1);
+
+    const restarted = setup({}, { usageStore, userDailyCap: () => 1 });
+    restarted.advance(60_000);
+    expect(await restarted.host.recognise(restarted.clip())).toMatchObject({ kind: "skipped", reason: "limit" });
+    expect(restarted.host.list()[0]?.usage).toEqual({ today: 1, total: 1 });
+  });
+});
+
