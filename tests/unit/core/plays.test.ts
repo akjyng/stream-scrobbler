@@ -73,9 +73,9 @@ describe("play engine: implied start, grouping and confirmation", () => {
     expect(openPlays(state)[0]?.estimatedStart).toBe(s(62));
   });
 
-  it("matches whose implied starts disagree beyond the tolerance are separate plays", () => {
-    // implied 60 vs 75: 15 s apart > 10 s tolerance
-    const { state } = run([matchAt(100, songA, 40), matchAt(130, songA, 55)]);
+  it("matches whose implied starts disagree beyond the tolerance, and no pause explains it, are separate plays", () => {
+    // implied 60 vs 85: 25 s later, but only 10 s passed between the clips
+    const { state } = run([matchAt(100, songA, 40), matchAt(110, songA, 25)]);
     expect(openPlays(state)).toHaveLength(2);
     expect(openPlays(state).every((p) => !p.confirmed)).toBe(true);
   });
@@ -203,3 +203,64 @@ describe("playedSec", () => {
     expect(playedSec({ ...base, heardFrom: s(300), heardUntil: s(310) })).toBe(0);
   });
 });
+
+describe("play engine: pauses within a song", () => {
+  // Real case: matches at offsets 17, 49, 81 s, then (after a 20 s pause) at 125 s.
+  const paused = () => [matchAt(100, songA, 17), matchAt(132, songA, 49), matchAt(164, songA, 81), matchAt(228, songA, 125)];
+
+  it("a later implied start of the same song, explained by the time since the last match, is a resume, not a new play", () => {
+    const { state, events } = run(paused());
+    expect(types(events)).toEqual(["opened:Song A", "confirmed:Song A", "updated:Song A", "updated:Song A"]);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]).toMatchObject({ estimatedStart: s(83), pausedMs: 20_000, heardUntil: s(238) });
+    expect(state.open[0]?.observationIds).toHaveLength(4);
+  });
+
+  it("later matches after the pause line up with the shifted position", () => {
+    const { state } = run([...paused(), matchAt(260, songA, 157)]);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]?.pausedMs).toBe(20_000);
+    expect(state.open[0]?.estimatedStart).toBe(s(83));
+  });
+
+  it("matches alternating between two positions (a repeated section of the song) stay one play", () => {
+    // Real case: offsets 23, 36, 87, 100 s at 32 s intervals imply starts 77, 96, 77, 95 s.
+    const { state } = run([matchAt(100, songA, 23), matchAt(132, songA, 36), matchAt(164, songA, 87), matchAt(195, songA, 100)]);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]?.observationIds).toHaveLength(4);
+    expect(state.open[0]?.estimatedStart).toBe(s(77));
+  });
+
+  it("a shift larger than the time since the last match can't be a pause: new play", () => {
+    // last match at 164 s; at 184 s the song is at 40 s (start 144 s): 61 s later in only 20 s.
+    const { state } = run([matchAt(100, songA, 17), matchAt(132, songA, 49), matchAt(164, songA, 81), matchAt(184, songA, 40)]);
+    expect(state.open.filter((p) => p.track.title === "Song A")).toHaveLength(2);
+  });
+
+  it("an earlier implied start (a skip back or replay) is not treated as a pause", () => {
+    const { state } = run([matchAt(100, songA, 17), matchAt(132, songA, 49), matchAt(164, songA, 140)]);
+    expect(state.open).toHaveLength(2);
+  });
+
+  it("the pause extends when the play is expected to end", () => {
+    // duration 200 s, start 83 s, paused 20 s: ends at 303 s (+10 s tolerance) instead of 283 s.
+    const { state } = run([...paused(), matchAt(290, songA, 187)]);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]).toMatchObject({ estimatedStart: s(83), pausedMs: 20_000 });
+    expect(closeStale(state, s(312), DEFAULT_PLAY_SETTINGS).state.open).toHaveLength(1);
+    expect(closeStale(state, s(314), DEFAULT_PLAY_SETTINGS).events.map((e) => e.play.closedReason)).toEqual(["duration"]);
+  });
+
+  it("playedSec doesn't count the pause as listening", () => {
+    const track = { artist: "a", title: "t", durationSec: 200 };
+    // heard from the start to the end (200 s of song + 60 s paused)
+    expect(playedSec({ estimatedStart: s(0), heardFrom: s(0), heardUntil: s(300), pausedMs: 60_000, track })).toBe(200);
+    // heard until 250 s: 190 s of the song
+    expect(playedSec({ estimatedStart: s(0), heardFrom: s(0), heardUntil: s(250), pausedMs: 60_000, track })).toBe(190);
+  });
+
+  it("plays stored before pauses were tracked still load (no pausedMs)", () => {
+    expect(playedSec({ estimatedStart: s(0), heardFrom: s(0), heardUntil: s(300), track: { artist: "a", title: "t", durationSec: 200 } })).toBe(200);
+  });
+});
+

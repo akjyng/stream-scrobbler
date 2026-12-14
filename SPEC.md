@@ -297,6 +297,20 @@ when it has the same song key and `|impliedStart − play.estimatedStart| ≤ st
 - repeated detections of the same playback collapse into one entry (dedup);
 - the same song played again later becomes a separate entry (its implied start differs).
 
+**Pauses.** If the stream pauses a song, later matches imply a later start. A match of the same
+song whose implied start is later by more than the tolerance still joins the play when the
+shift is no longer than the time since the play's last match (so a pause can explain it) and
+that time is within `playGapSec`. The shift is added to the play's `pausedMs`. The play keeps
+its start time, later matches are compared after taking the pause out, and the expected end
+moves back by the pause. Played time doesn't count the pause. An *earlier* implied start (a
+skip back or a replay) is never treated as a pause.
+
+A detected pause isn't always real: when a song repeats a section, the provider may place a
+clip in either copy, so matches alternate between two implied starts. A match therefore joins
+the play if it fits the position either before or after the pause. In that case the pause is
+spurious, so the play's expected end is a little late and its played time a little low (the
+safe direction for scrobbling).
+
 **Providers without song offsets.** If the active provider doesn't report `songOffsetSec`
 (`capabilities.songOffset = false`), the implied start can't be computed. In that case:
 - observations of the same song key join the same play while the gap between them is at most

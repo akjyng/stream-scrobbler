@@ -65,6 +65,11 @@ export interface Play {
   readonly closedAt?: number;
   /** Set when a play was reopened after a duration close: its duration is evidently wrong. */
   readonly ignoreDuration: boolean;
+  /**
+   * Total time the song was paused (ms), detected from later matches implying a later start.
+   * Missing in plays stored before pauses were tracked: treat as 0.
+   */
+  readonly pausedMs?: number;
 }
 
 export interface PlayState {
@@ -92,7 +97,7 @@ function median(values: readonly number[]): number {
 function closeReason(play: Play, now: number, settings: PlaySettings): Play["closedReason"] | null {
   const duration = play.track.durationSec;
   if (!play.ignoreDuration && duration !== undefined) {
-    const end = play.estimatedStart + (duration + settings.startToleranceSec) * 1000;
+    const end = play.estimatedStart + (play.pausedMs ?? 0) + (duration + settings.startToleranceSec) * 1000;
     if (now > end) return "duration";
   }
   if (now - play.lastMatchAt > settings.playGapSec * 1000) return "gap";
@@ -121,13 +126,36 @@ export function closeStale(
   return { state: { open, recent }, events };
 }
 
+/**
+ * The play's implied start with the pause taken out, for a match implying `implied`. Matches may
+ * fit the position before the pause or after it: a provider can place a clip in either copy of
+ * a repeated section, so a detected "pause" isn't always real.
+ */
+function unpaused(play: Play, implied: number): number {
+  const paused = play.pausedMs ?? 0;
+  return Math.abs(implied - play.estimatedStart) <= Math.abs(implied - paused - play.estimatedStart) ? implied : implied - paused;
+}
+
 /** Does observation (key, implied start or capture time) belong to `play`? */
 function belongs(play: Play, key: string, implied: number | undefined, capturedAt: number, settings: PlaySettings): boolean {
   if (play.songKey !== key) return false;
   if (implied !== undefined && play.impliedStarts.length > 0) {
-    return Math.abs(implied - play.estimatedStart) <= settings.startToleranceSec * 1000;
+    return Math.abs(unpaused(play, implied) - play.estimatedStart) <= settings.startToleranceSec * 1000;
   }
   return Math.abs(capturedAt - play.lastMatchAt) <= settings.playGapSec * 1000;
+}
+
+/**
+ * If this match is the same song resumed after a pause, the extra pause in ms; otherwise
+ * undefined. A pause makes later matches imply a later start; the shift can't exceed the time
+ * since the last match, and the match must come within the play gap.
+ */
+function resumeShift(play: Play, key: string, implied: number | undefined, capturedAt: number, settings: PlaySettings): number | undefined {
+  if (play.songKey !== key || implied === undefined || play.impliedStarts.length === 0) return undefined;
+  const sinceLast = capturedAt - play.lastMatchAt;
+  const shift = implied - (play.pausedMs ?? 0) - play.estimatedStart;
+  if (sinceLast <= 0 || sinceLast > settings.playGapSec * 1000) return undefined;
+  return shift > settings.startToleranceSec * 1000 && shift <= sinceLast ? shift : undefined;
 }
 
 function mergeTrack(base: RecognisedTrack, extra: RecognisedTrack): RecognisedTrack {
@@ -144,7 +172,8 @@ function withoutOffset(track: RecognisedTrack): RecognisedTrack {
 }
 
 function addMatch(play: Play, obs: EngineObservation, track: RecognisedTrack, implied: number | undefined, settings: PlaySettings): Play {
-  const impliedStarts = implied === undefined ? play.impliedStarts : [...play.impliedStarts, implied];
+  // Implied starts are stored with pauses taken out, so they stay comparable.
+  const impliedStarts = implied === undefined ? play.impliedStarts : [...play.impliedStarts, unpaused(play, implied)];
   const observationIds = [...play.observationIds, obs.observationId];
   const detectedAt = Math.min(play.detectedAt, obs.capturedAt);
   return {
@@ -181,7 +210,16 @@ export function applyObservation(
   const implied = offset === undefined ? undefined : obs.capturedAt - offset * 1000;
 
   let play: Play;
-  const openIndex = open.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
+  let openIndex = open.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
+  if (openIndex < 0) {
+    // Not a continuation: maybe the same song resumed after a pause.
+    openIndex = open.findIndex((p) => resumeShift(p, key, implied, obs.capturedAt, settings) !== undefined);
+    const target = open[openIndex];
+    if (target) {
+      const shift = resumeShift(target, key, implied, obs.capturedAt, settings) ?? 0;
+      open[openIndex] = { ...target, pausedMs: (target.pausedMs ?? 0) + shift };
+    }
+  }
   const recentIndex = openIndex >= 0 ? -1 : recent.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
 
   if (openIndex >= 0) {
@@ -249,9 +287,12 @@ export function applyObservation(
  * Seconds of the song actually heard (a lower bound, SPEC §4): the heard span clipped to
  * [estimatedStart, estimatedStart + duration]; without a duration, only the start bound applies.
  */
-export function playedSec(play: Pick<Play, "estimatedStart" | "heardFrom" | "heardUntil"> & { readonly track: RecognisedTrack }): number {
+export function playedSec(
+  play: Pick<Play, "estimatedStart" | "heardFrom" | "heardUntil" | "pausedMs"> & { readonly track: RecognisedTrack },
+): number {
   const duration = play.track.durationSec;
-  const end = duration === undefined ? play.heardUntil : Math.min(play.heardUntil, play.estimatedStart + duration * 1000);
+  const paused = play.pausedMs ?? 0;
+  const end = duration === undefined ? play.heardUntil : Math.min(play.heardUntil, play.estimatedStart + paused + duration * 1000);
   const start = Math.max(play.heardFrom, play.estimatedStart);
-  return Math.max(0, Math.floor((end - start) / 1000));
+  return Math.max(0, Math.floor((end - start - paused) / 1000));
 }
