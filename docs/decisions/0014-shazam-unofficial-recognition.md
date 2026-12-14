@@ -1,6 +1,6 @@
 # 0014 — Recognition via Shazam's unofficial API, behind a provider interface
 
-**Status:** Accepted. Supersedes [0008](0008-recognition-provider.md).
+**Status:** Superseded by [0015](0015-recognition-provider-plugins.md). (It superseded [0008](0008-recognition-provider.md).)
 
 ## Context
 Sampling a stream every 30 s means about 120 recognition requests per listening hour. Every

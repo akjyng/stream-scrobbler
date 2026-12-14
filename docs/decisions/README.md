@@ -19,4 +19,9 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0011 | [Fastify for the local HTTP server; zod for runtime validation](0011-fastify-and-zod.md) | Accepted |
 | 0012 | [Protecting the local app: loopback only, pairing token, strict CORS](0012-localhost-security.md) | Accepted |
 | 0013 | [Preact for the review UI; esbuild for bundling](0013-ui-and-extension-build.md) | Accepted |
-| 0014 | [Recognition via Shazam's unofficial API, behind a provider interface](0014-shazam-unofficial-recognition.md) | Accepted |
+| 0014 | [Recognition via Shazam's unofficial API, behind a provider interface](0014-shazam-unofficial-recognition.md) | Superseded by 0015 |
+| 0015 | [Recognition providers as plugins behind a versioned interface](0015-recognition-provider-plugins.md) | Accepted |
+| 0016 | [Loading providers: npm packages from a config file, in-process, no remote install](0016-provider-loading.md) | Accepted |
+| 0017 | [Bundled provider: AudD (AcoustID assessed)](0017-bundled-provider-audd.md) | Accepted |
+| 0018 | [Metadata lookup stays internal, not pluggable](0018-metadata-lookup-internal.md) | Accepted |
+| 0019 | [Repository layout: npm workspaces](0019-npm-workspaces.md) | Accepted |
