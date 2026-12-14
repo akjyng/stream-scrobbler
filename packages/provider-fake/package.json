@@ -1,0 +1,28 @@
+{
+  "name": "@stream-scrobbler/provider-fake",
+  "version": "1.0.0",
+  "description": "A scriptable recognition provider for tests and demos. Recognises nothing real.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@stream-scrobbler/provider-api": "^1.0.0"
+  },
+  "devDependencies": {
+    "@stream-scrobbler/provider-testkit": "^1.0.0"
+  }
+}
