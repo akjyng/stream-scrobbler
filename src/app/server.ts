@@ -6,6 +6,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
+import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
 import type { Repository } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
@@ -127,6 +128,16 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       ...(q.data.filter !== undefined && { filter: q.data.filter }),
       ...(q.data.limit !== undefined && { limit: q.data.limit }),
     });
+  });
+
+  app.get("/api/settings", () => loadAppSettings(repo));
+
+  app.put("/api/settings", (req, reply) => {
+    const stored = appSettingsSchema.safeParse(repo.getSetting("app") ?? {});
+    const update = appSettingsSchema.safeParse(req.body);
+    if (!update.success) return badRequest(reply, zodMessage(update.error));
+    repo.setSetting("app", { ...(stored.success ? stored.data : {}), ...update.data });
+    return loadAppSettings(repo);
   });
 
   app.get("/api/providers", () => host.list());

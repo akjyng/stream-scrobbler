@@ -6,6 +6,7 @@ import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
 import { buildServer } from "../../src/app/server.js";
 import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
+import { loadAppSettings } from "../../src/app/app-settings.js";
 
 const TOKEN = "test-pairing-token";
 const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
@@ -26,7 +27,7 @@ async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null =
     ],
     active, settingsStore: repo.providerSettings, usageStore: repo.usageStore, env: {},
     fetch: () => Promise.reject(new Error("offline")),
-    capturePrefs: () => ({ captureIntervalSec: 30 }), userDailyCap: () => undefined,
+    capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => undefined,
   });
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
   const app = await buildServer({ repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test" });
@@ -174,5 +175,34 @@ describe("server: providers", () => {
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ kind: "recognised", result: { kind: "no-match" } });
     expect(fake.received[0]?.pcm.every((s) => s === 0)).toBe(true);
+  });
+});
+
+describe("server: app settings", () => {
+  it("returns defaults and saves a partial update", async () => {
+    const { app, repo } = await setup();
+    const before = (await app.inject({ method: "GET", url: "/api/settings", headers: auth })).json<{ captureIntervalSec: number }>();
+    expect(before.captureIntervalSec).toBe(30);
+    const r = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { captureIntervalSec: 60, providerDailyCaps: { fake: 5 } } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ captureIntervalSec: 60, minConfirmations: 2, providerDailyCaps: { fake: 5 } });
+    expect(repo.getSetting("app")).toEqual({ captureIntervalSec: 60, providerDailyCaps: { fake: 5 } });
+    const again = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { minConfirmations: 3 } });
+    expect(again.json()).toMatchObject({ captureIntervalSec: 60, minConfirmations: 3 });
+  });
+
+  it("rejects invalid or unknown settings without saving", async () => {
+    const { app, repo } = await setup();
+    for (const payload of [{ captureIntervalSec: 1 }, { colour: "red" }]) {
+      const r = await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload });
+      expect(r.statusCode).toBe(400);
+    }
+    expect(repo.getSetting("app")).toBeUndefined();
+  });
+
+  it("the new capture interval shows in the capture config", async () => {
+    const { app } = await setup();
+    await app.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { captureIntervalSec: 45 } });
+    expect((await app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).json()).toMatchObject({ captureIntervalSec: 45 });
   });
 });
