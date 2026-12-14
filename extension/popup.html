@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Livestream Scrobbler</title>
+  <style>
+    :root { --fg: #1d1d1f; --muted: #666; --line: #ddd; --ok: #1d6b2f; --warn: #8a5a00; --bad: #a32020; --accent: #3b5bdb; --bg: #fff; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e8e8e8; --muted: #a0a0a0; --line: #3a3a3a; --ok: #6fcf86; --warn: #e0b050; --bad: #ff7b7b; --accent: #8ca2ff; --bg: #1c1c1c; } }
+    body { width: 300px; margin: 0; font: 13px/1.4 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: .55rem .75rem; border-bottom: 1px solid var(--line); }
+    h1 { font-size: 14px; margin: 0; }
+    main { padding: .6rem .75rem; display: flex; flex-direction: column; gap: .5rem; }
+    button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); padding: .35rem .6rem; }
+    button:disabled { opacity: .5; cursor: default; }
+    #toggle { padding: .5rem; font-weight: 600; border-color: var(--accent); color: var(--accent); }
+    #toggle.stop { border-color: var(--bad); color: var(--bad); }
+    #settings { border: none; font-size: 17px; padding: 0 .2rem; line-height: 1; }
+    .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+    .muted { color: var(--muted); }
+    nav { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+    nav button { border: none; border-radius: 0; text-align: left; padding: .5rem .75rem; }
+    nav button:hover, #settings:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Livestream Scrobbler</h1>
+    <button id="settings" type="button" title="Settings" aria-label="Settings">⚙</button>
+  </header>
+  <main>
+    <div id="app" class="muted">Checking the app…</div>
+    <div id="tab" class="muted"></div>
+    <button id="toggle" type="button" disabled>Start listening</button>
+    <div id="status" class="muted" hidden></div>
+    <div id="message" class="bad" hidden></div>
+  </main>
+  <nav>
+    <button id="review" type="button">Open review page</button>
+    <button id="panel" type="button">Show reviews beside the stream</button>
+  </nav>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

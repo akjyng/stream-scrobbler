@@ -5,10 +5,8 @@
  */
 import { channelFromUrl } from "../lib/channel.js";
 import { fetchCaptureConfig, uploadClip } from "../lib/upload.js";
-import { loadOptions } from "../messages.js";
+import { loadOptions, type PopupReply, type ToBackground } from "../messages.js";
 import type { FromContent, ToContent } from "./messages.js";
-
-const ORIGINS = ["https://*.twitch.tv/*", "http://127.0.0.1/*", "http://localhost/*"];
 
 interface Session {
   readonly tabId: number;
@@ -25,13 +23,19 @@ async function setSession(s: Session | undefined): Promise<void> {
   else await chrome.storage.session.remove("session");
 }
 
-async function showState(tabId: number | undefined, on: boolean, title?: string): Promise<void> {
+async function showState(tabId: number | undefined, on: boolean, text?: string): Promise<void> {
+  if (text !== undefined) await chrome.storage.session.set({ lastText: text });
   await chrome.action.setBadgeText({ text: on ? "ON" : "", ...(tabId !== undefined && { tabId }) });
   await chrome.action.setBadgeBackgroundColor({ color: "#2b7a3d" });
   await chrome.action.setTitle({
-    title: title ?? (on ? "Livestream Scrobbler: listening (click to stop)" : "Livestream Scrobbler: click to start listening to this tab"),
+    title: `Livestream Scrobbler: ${text ?? (on ? "listening" : "not listening")}`,
     ...(tabId !== undefined && { tabId }),
   });
+}
+
+async function popupState(): Promise<PopupReply> {
+  const v = await chrome.storage.session.get(["session", "lastText"]);
+  return { session: v.session as Session | undefined, lastText: typeof v.lastText === "string" ? v.lastText : undefined };
 }
 
 async function send(tabId: number, msg: ToContent): Promise<void> {
@@ -43,50 +47,41 @@ async function stop(reason: string): Promise<void> {
   await setSession(undefined);
   if (!session) return;
   await send(session.tabId, { target: "content", type: "stop" }).catch(() => undefined);
-  await showState(session.tabId, false, `Livestream Scrobbler: stopped (${reason}). Click to start again.`).catch(() => undefined);
+  await showState(session.tabId, false, `stopped (${reason})`).catch(() => undefined);
 }
 
-async function start(tab: chrome.tabs.Tab, granted: boolean): Promise<void> {
-  if (tab.id === undefined) return;
-  if (!granted) {
-    await showState(tab.id, false, "Livestream Scrobbler: needs access to Twitch and the local app. Click again to allow.");
-    return;
-  }
+/** Site access was already requested by the popup, inside its click. */
+async function start(tabId: number, url: string): Promise<void> {
   const options = await loadOptions();
-  if (options.token === "") {
-    await chrome.runtime.openOptionsPage();
-    return;
-  }
-  const channel = tab.url === undefined ? undefined : channelFromUrl(tab.url);
-  if (channel === undefined) {
-    await showState(tab.id, false, "Livestream Scrobbler: open a Twitch channel page first.");
-    return;
-  }
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-  await setSession({ tabId: tab.id, channel });
-  await send(tab.id, { target: "content", type: "start", channel });
-  await showState(tab.id, true);
+  if (options.token === "") throw new Error("set the pairing token in settings first");
+  const channel = channelFromUrl(url);
+  if (channel === undefined) throw new Error("open a Twitch channel page first");
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+  await setSession({ tabId, channel });
+  await send(tabId, { target: "content", type: "start", channel });
+  await showState(tabId, true, "listening");
 }
 
-chrome.action.onClicked.addListener((tab) => {
-  // Firefox only allows a permission request directly inside the click handler, before any await.
-  const permission = chrome.permissions.request({ origins: ORIGINS });
-  void (async () => {
-    const granted = await permission.catch(() => false);
-    const session = await getSession();
-    if (session) {
-      const sameTab = session.tabId === tab.id;
-      await stop("clicked");
-      if (sameTab) return;
-    }
-    try {
-      await start(tab, granted);
-    } catch (e) {
-      await setSession(undefined);
-      await showState(tab.id, false, `Livestream Scrobbler: could not start: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  })();
-});
+async function handlePopup(msg: ToBackground): Promise<unknown> {
+  switch (msg.type) {
+    case "popup-get":
+      return popupState();
+    case "popup-stop":
+      await stop("stopped from the menu");
+      return {};
+    case "popup-start":
+      if (await getSession()) await stop("switched tabs");
+      try {
+        await start(msg.tabId, msg.url);
+        return {};
+      } catch (e) {
+        await setSession(undefined);
+        const error = `could not start: ${e instanceof Error ? e.message : String(e)}`;
+        await showState(msg.tabId, false, error);
+        return { error };
+      }
+  }
+}
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void getSession().then((s) => (s?.tabId === tabId ? stop("tab closed") : undefined));
@@ -107,9 +102,14 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse: (reply: unknown) => void) => {
   if ((raw as { target?: unknown } | undefined)?.target !== "background") return false;
-  const msg = raw as FromContent;
+  const msg = raw as FromContent | ToBackground;
   const tabId = sender.tab?.id;
   switch (msg.type) {
+    case "popup-get":
+    case "popup-start":
+    case "popup-stop":
+      void handlePopup(msg).then(sendResponse);
+      return true;
     case "config":
       void loadOptions()
         .then((o) => fetchCaptureConfig(o.appUrl, o.token, fetch))
@@ -131,10 +131,10 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse: (reply
         .then(sendResponse);
       return true;
     case "status":
-      void showState(tabId, true, `Livestream Scrobbler: ${msg.text} (click to stop)`);
+      void showState(tabId, true, msg.text);
       return false;
     case "stopped":
-      void setSession(undefined).then(() => showState(tabId, false, `Livestream Scrobbler: stopped (${msg.reason}). Click to start again.`));
+      void setSession(undefined).then(() => showState(tabId, false, `stopped (${msg.reason})`));
       return false;
   }
 });

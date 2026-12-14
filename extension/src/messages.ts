@@ -7,6 +7,17 @@ export type FromOffscreen =
   | { readonly target: "background"; readonly type: "status"; readonly text: string }
   | { readonly target: "background"; readonly type: "stopped"; readonly reason: string };
 
+/** Messages from the toolbar popup to the background (both browsers). */
+export type ToBackground =
+  | { readonly target: "background"; readonly type: "popup-get" }
+  | { readonly target: "background"; readonly type: "popup-start"; readonly tabId: number; readonly url: string; readonly streamId?: string }
+  | { readonly target: "background"; readonly type: "popup-stop" };
+
+export interface PopupReply {
+  readonly session: { readonly tabId: number; readonly channel: string | undefined } | undefined;
+  readonly lastText: string | undefined;
+}
+
 export interface StoredOptions {
   readonly appUrl: string;
   readonly token: string;
