@@ -193,6 +193,13 @@ export class Repository {
     return rows.map(toRecord);
   }
 
+  getPlay(id: string): PlayRecord | undefined {
+    const row = this.db.prepare("SELECT id, provider_id, channel, engine_json, review_status FROM plays WHERE id = ?").get(id) as
+      | PlayRow
+      | undefined;
+    return row ? toRecord(row) : undefined;
+  }
+
   /** Engine state to resume with: open plays plus plays closed recently enough to reopen. */
   loadEngineState(now: number): PlayState {
     const rows = this.db
