@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
+import type { LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
@@ -27,6 +28,18 @@ export interface ServerDeps {
   readonly vods?: { recheck(streamId: string): Promise<unknown> };
   /** Folder with the built review page (index.html, app.js, …). */
   readonly uiDir?: string;
+  readonly lastfm?: LastfmService;
+}
+
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
+}
+
+function messagePage(title: string, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem}</style></head>
+<body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p><p><a href="/">Back to the review page</a></p></body></html>`;
 }
 
 const DEFAULT_UI_DIR = fileURLToPath(new URL("../../dist/ui/", import.meta.url));
@@ -123,6 +136,38 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.get("/api/health", () => ({ ok: true, version: deps.version }));
+
+  const lastfm = deps.lastfm;
+  const notConfigured = "Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env and restart.";
+  app.get("/api/lastfm", () => lastfm?.status() ?? { configured: false, connected: false, user: null, needsReconnect: false, blockedUntil: null, lastRun: null });
+  app.post("/api/lastfm/connect", (req, reply) => {
+    if (!lastfm?.status().configured) return reply.code(409).send({ error: notConfigured });
+    // The Host header is already checked to be loopback; Last.fm sends the browser back there.
+    return { url: lastfm.startAuth(`http://${req.headers.host ?? "127.0.0.1"}`) };
+  });
+  app.post("/api/lastfm/disconnect", () => {
+    lastfm?.disconnect();
+    return { ok: true };
+  });
+  app.post("/api/lastfm/scrobble", async (_req, reply) => {
+    if (!lastfm) return reply.code(409).send({ error: notConfigured });
+    return lastfm.scrobbleApproved();
+  });
+  // Last.fm redirects the browser here after sign-in: a top-level navigation, so no pairing
+  // token. The one-time state (from /api/lastfm/connect, which needs the token) stands in for it.
+  app.get<{ Querystring: { state?: string; token?: string } }>("/lastfm/callback", async (req, reply) => {
+    const { state, token } = req.query;
+    const page = (code: number, title: string, body: string) =>
+      reply.code(code).type("text/html; charset=utf-8").header("cache-control", "no-store").header("referrer-policy", "no-referrer").send(messagePage(title, body));
+    if (!lastfm?.status().configured) return page(409, "Last.fm isn't configured", notConfigured);
+    if (typeof state !== "string" || typeof token !== "string" || state === "" || token === "") {
+      return page(400, "Last.fm sign-in failed", "The link is missing its parameters. Start again from Settings.");
+    }
+    const result = await lastfm.completeAuth(state, token);
+    return result.ok
+      ? page(200, "Connected to Last.fm", `Connected as ${result.user}. You can close this tab.`)
+      : page(400, "Last.fm sign-in failed", result.error);
+  });
 
   const uiDir = resolve(deps.uiDir ?? DEFAULT_UI_DIR);
   const tokenMeta = `<meta name="scrobbler-token" content="${deps.pairingToken.replace(/[^A-Za-z0-9_-]/g, "")}">`;
@@ -229,7 +274,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   const transitions: Record<"approve" | "unapprove", { to: ReviewStatus; from: ReviewStatus[] }> = {
     approve: { to: "approved", from: ["pending", "failed", "rejected"] },
-    unapprove: { to: "pending", from: ["approved", "failed"] },
+    unapprove: { to: "pending", from: ["approved", "failed", "rejected"] },
   };
   for (const [action, t] of Object.entries(transitions)) {
     app.post<{ Params: { id: string } }>(`/api/plays/:id/${action}`, (req, reply) => {
