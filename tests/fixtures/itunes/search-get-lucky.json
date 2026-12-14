@@ -1,0 +1,8 @@
+{
+  "resultCount": 3,
+  "results": [
+    { "wrapperType": "track", "kind": "song", "artistName": "Daft Punk Tribute Band", "trackName": "Get Lucky", "collectionName": "Covers", "trackTimeMillis": 250000 },
+    { "wrapperType": "track", "kind": "song", "artistName": "Daft Punk", "trackName": "Get Lucky (feat. Pharrell Williams & Nile Rodgers)", "collectionName": "Random Access Memories", "trackTimeMillis": 369629 },
+    { "wrapperType": "track", "kind": "song", "artistName": "Daft Punk", "trackName": "Get Lucky (Radio Edit) [feat. Pharrell Williams & Nile Rodgers]", "collectionName": "Get Lucky - Single", "trackTimeMillis": 248413 }
+  ]
+}
