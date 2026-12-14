@@ -53,6 +53,18 @@ describe("createApp", () => {
     await expect(start()).rejects.toThrow(/providers\.json/);
   });
 
+  it.each([
+    [{}, false],
+    [{ LASTFM_API_KEY: "your-lastfm-api-key", LASTFM_SHARED_SECRET: "your-lastfm-shared-secret" }, false],
+    [{ LASTFM_API_KEY: "k", LASTFM_SHARED_SECRET: "s" }, true],
+    [{ LASTFM_API_KEY: "k", LASTFM_API_SECRET: "s" }, true],
+  ])("reads Last.fm credentials from the environment (%j → configured %s)", async (env, configured) => {
+    const app = await start(env);
+    const address = await app.listen();
+    const res = await fetch(`${address}/api/lastfm`, { headers: { "x-scrobbler-token": app.pairingToken } });
+    expect(await res.json()).toMatchObject({ configured });
+  });
+
   it("serves the API on the given port", async () => {
     const app = await start();
     const address = await app.listen();

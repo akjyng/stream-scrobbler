@@ -14,6 +14,8 @@ import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
 import { buildServer } from "../../src/app/server.js";
 import { originChecker } from "../../src/app/config.js";
+import { LastfmService, type LastfmApi } from "../../src/app/lastfm/service.js";
+import type { ScrobbleItem } from "../../src/core/lastfm.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
 import { DEFAULT_PLAY_SETTINGS, type Play } from "../../src/core/plays.js";
 
@@ -37,6 +39,15 @@ let page: Page | undefined;
 let repo: Repository;
 let baseUrl: string;
 let close: (() => Promise<void>) | undefined;
+let scrobbled: ScrobbleItem[] = [];
+const fakeLastfm: LastfmApi = {
+  authUrl: (cb) => `https://www.last.fm/api/auth/?api_key=K&cb=${encodeURIComponent(cb)}`,
+  getSession: () => Promise.resolve({ name: "listener", key: "SK" }),
+  scrobble: (_sk, items) => {
+    scrobbled.push(...items);
+    return Promise.resolve(items.map((i) => ({ id: i.id, outcome: "accepted" as const })));
+  },
+};
 
 beforeAll(async () => {
   execFileSync("node", ["scripts/build-ui.mjs"], { cwd: ROOT });
@@ -71,7 +82,9 @@ beforeEach(async () => {
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
   // The port is only known after listen; the page's own origin must be allowed, as in the real app.
   let isAllowedOrigin: (origin: string) => boolean = () => false;
-  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test" });
+  scrobbled = [];
+  const lastfm = new LastfmService({ repo, api: fakeLastfm, newState: () => "browser-state" });
+  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -207,5 +220,36 @@ describe("review page: providers and settings", () => {
     await form.getByLabel("API token (required)").fill("tok");
     await form.getByRole("button", { name: "Save settings" }).click();
     await expect.poll(() => ui().getByRole("status").first().textContent(), { timeout: 8000 }).toContain("fake: ready");
+  });
+});
+
+describe("review page: Last.fm", () => {
+  it("connects through Last.fm's sign-in page and the callback", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    // Last.fm itself isn't reachable from the test: answer its page with an empty document.
+    await ui().context().route("https://www.last.fm/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<p>last.fm</p>" }));
+    const [popup] = await Promise.all([ui().waitForEvent("popup"), ui().getByRole("button", { name: "Connect Last.fm" }).click()]);
+    const cb = new URL(popup.url()).searchParams.get("cb") ?? "";
+    expect(cb).toBe(`${baseUrl}/lastfm/callback?state=browser-state`);
+    await popup.goto(`${cb}&token=tok`);
+    expect(await popup.textContent("body")).toContain("Connected as listener");
+    await expect.poll(() => ui().getByRole("region", { name: "Last.fm" }).textContent(), { timeout: 8000 }).toContain("Connected as listener");
+  });
+
+  it("scrobbles approved plays at their start time and shows them as scrobbled", async () => {
+    repo.setKv("lastfm.session", JSON.stringify({ name: "listener", key: "SK" }));
+    await row("Song a").getByRole("button", { name: "Approve" }).click();
+    await expect.poll(() => repo.getPlay("a")?.reviewStatus).toBe("approved");
+    await ui().getByRole("button", { name: "Approved", exact: true }).click();
+    await ui().getByRole("button", { name: "Scrobble approved" }).click();
+    await expect.poll(() => ui().getByRole("status").filter({ hasText: "scrobbled" }).first().textContent()).toContain("1 scrobbled");
+    expect(scrobbled.map((s) => [s.id, s.startedAt])).toEqual([["a", repo.getPlay("a")?.estimatedStart]]);
+    await ui().getByRole("button", { name: "Scrobbled" }).click();
+    await expect.poll(() => row("Song a").textContent()).toContain("Scrobbled");
+  });
+
+  it("asks to connect before scrobbling", async () => {
+    await ui().getByRole("button", { name: "Approved", exact: true }).click();
+    await expect.poll(() => ui().getByRole("region", { name: "Plays" }).textContent()).toContain("Not connected to Last.fm");
   });
 });

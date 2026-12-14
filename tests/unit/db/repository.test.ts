@@ -169,3 +169,49 @@ describe("Repository: stream timing and VODs", () => {
   });
 });
 
+
+describe("Repository: scrobble state", () => {
+  const longPlay = (id: string, start: number) =>
+    play({ id, estimatedStart: start, impliedStarts: [start], heardFrom: start + 10_000, heardUntil: start + 190_000 });
+
+  it("lists approved, not deleted plays for scrobbling, oldest first", () => {
+    const r = repo();
+    r.upsertPlay(longPlay("b", T0 + 60_000), {});
+    r.upsertPlay(longPlay("a", T0), {});
+    r.upsertPlay(longPlay("c", T0 + 120_000), {});
+    r.upsertPlay(longPlay("d", T0 + 180_000), {});
+    for (const id of ["a", "b", "c"]) r.setReviewStatus(id, "approved", ["pending"]);
+    r.setDeleted("c", true);
+    expect(r.listApprovedPlays().map((p) => p.id)).toEqual(["a", "b"]);
+  });
+
+  it("records a scrobble result with a note, only for approved plays", () => {
+    const r = repo();
+    r.upsertPlay(longPlay("a", T0), {});
+    expect(r.setScrobbleResult("a", "scrobbled", null)).toBe(false);
+    r.setReviewStatus("a", "approved", ["pending"]);
+    expect(r.setScrobbleResult("a", "rejected", "Last.fm ignored it: artist was filtered")).toBe(true);
+    expect(r.getPlay("a")).toMatchObject({ reviewStatus: "rejected", reviewNote: "Last.fm ignored it: artist was filtered", scrobbledAt: null });
+    r.setReviewStatus("a", "approved", ["rejected"]);
+    expect(r.getPlay("a")?.reviewNote).toBeNull();
+    r.setScrobbleResult("a", "scrobbled", null);
+    expect(r.getPlay("a")).toMatchObject({ reviewStatus: "scrobbled", scrobbledAt: expect.any(Number) as number });
+  });
+
+  it("keeps a play approved with a note (e.g. Last.fm's daily limit)", () => {
+    const r = repo();
+    r.upsertPlay(longPlay("a", T0), {});
+    r.setReviewStatus("a", "approved", ["pending"]);
+    r.setScrobbleResult("a", "approved", "daily scrobble limit reached");
+    expect(r.getPlay("a")).toMatchObject({ reviewStatus: "approved", reviewNote: "daily scrobble limit reached" });
+  });
+
+  it("makes a play older than Last.fm accepts ineligible, with the reason", () => {
+    const old = new Repository(openDatabase(":memory:"), () => T0 + 15 * 24 * 3600_000);
+    old.upsertPlay(longPlay("a", T0), {});
+    expect(old.getPlay("a")?.eligibility).toMatchObject({ eligible: false, reason: expect.stringContaining("14 days") as string });
+    const fresh = new Repository(openDatabase(":memory:"), () => T0 + 3600_000);
+    fresh.upsertPlay(longPlay("a", T0), {});
+    expect(fresh.getPlay("a")?.eligibility.eligible).toBe(true);
+  });
+});

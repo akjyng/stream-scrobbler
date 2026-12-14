@@ -389,7 +389,9 @@ note that the music may be silent there; a silent target is never treated as an 
 
 ### Authentication (web auth flow)
 1. From the settings page, "Connect Last.fm" opens
-   `https://www.last.fm/api/auth/?api_key=<key>&cb=http://127.0.0.1:<port>/lastfm/callback`.
+   `https://www.last.fm/api/auth/?api_key=<key>&cb=http://127.0.0.1:<port>/lastfm/callback?state=<state>`.
+   The state is random, single-use and valid for 10 minutes: the callback is a plain browser
+   redirect (no pairing token), so only a sign-in the app started can complete.
 2. Last.fm redirects back with `token`. The app calls `auth.getSession` (signed) and stores the
    **session key** in SQLite. The session key doesn't expire unless you revoke it.
 3. A revoked key (error 9) marks the connection as disconnected and prompts you to reconnect.
@@ -406,8 +408,8 @@ vectors.
   have to enter a duration in the review UI first.
 - The scrobble **timestamp is the track's estimated start time** in UTC Unix seconds, never the
   detection time.
-- Timestamps older than Last.fm accepts (about 14 days, to be confirmed) are flagged in the UI
-  before you try.
+- Timestamps older than Last.fm accepts (14 days; community-reported, not in the docs we could
+  read) or in the future are shown as ineligible, with the reason, before you try.
 
 The UI shows why an ineligible entry is ineligible. Approving it is allowed; scrobbling it
 is not.
@@ -416,12 +418,21 @@ is not.
 - "Scrobble approved" sends approved, eligible, not-yet-scrobbled entries via `track.scrobble`,
   in batches of up to 50, with `artist`, `track`, `timestamp`, `album` and `duration` when
   known.
-- The per-track response is checked: accepted → *scrobbled*; ignored (with Last.fm's ignored
-  code and message) → *rejected*, reason shown.
-- Errors: invalid session → reconnect prompt; service offline/temporarily unavailable or
-  rate-limited → retry with back-off (§7); invalid parameters → mark the entry failed with the
-  message.
-- An entry is never sent twice once it is *scrobbled* (idempotent by entry id).
+- The per-track response is checked (results are matched to the request by position):
+  accepted → *scrobbled*; ignored (with Last.fm's ignored code and message) → *rejected*,
+  reason shown, except code 5 (daily limit), which keeps the entry *approved* with a note and
+  waits an hour. A *rejected* entry can be moved back to review.
+- Errors: invalid session or token (4, 9, 14, 15, 17) → disconnect and prompt to reconnect;
+  operation failed, offline, temporarily unavailable (8, 11, 16), rate limit (29), HTTP 5xx or
+  network errors → keep entries approved and back off 1, 2, 4 … 60 minutes; invalid API key,
+  signature or suspended key (10, 13, 26) → stop and point at `.env`; anything else refuses the
+  request: a batch is retried one entry at a time, and the entry that still fails is marked
+  *failed* with the message.
+- An entry is never sent twice. It leaves *approved* as soon as Last.fm answers for it. If the
+  answer can't be read, or the app stops while a batch is in flight (recorded before sending),
+  the entry is marked *failed* with a note to check the Last.fm profile, never re-sent
+  automatically. Only one scrobble pass runs at a time.
+- Requests are signed POSTs to `https://ws.audioscrobbler.com/2.0/` with `format=json`.
 
 ## 7. Errors, limits and back-off
 

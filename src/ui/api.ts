@@ -47,6 +47,28 @@ export interface Play {
   detected: { artist: string; title: string; album: string | null; durationSec: number | null; estimatedStart: number };
   eligibility: { eligible: boolean; reason: string };
   deleted: boolean;
+  reviewNote: string | null;
+  scrobbledAt: number | null;
+}
+
+export interface ScrobbleRun {
+  at: number;
+  sent: number;
+  scrobbled: number;
+  rejected: number;
+  failed: number;
+  waiting: number;
+  skipped: { id: string; reason: string }[];
+  error?: string;
+}
+
+export interface LastfmStatus {
+  configured: boolean;
+  connected: boolean;
+  user: string | null;
+  needsReconnect: boolean;
+  blockedUntil: number | null;
+  lastRun: ScrobbleRun | null;
 }
 
 export interface PlayEdit {
@@ -91,6 +113,10 @@ export const api = {
   setActive: (id: string | null) => call<unknown>("PUT", "/api/providers/active", { id }),
   saveProviderSettings: (id: string, update: Record<string, SettingValue | null>) => call<unknown>("PUT", `/api/providers/${id}/settings`, update),
   testProvider: () => call<{ kind: string; reason?: string; detail?: string; result?: { kind: string; reason?: string; message?: string } }>("POST", "/api/providers/active/test"),
+  lastfm: () => call<LastfmStatus>("GET", "/api/lastfm"),
+  lastfmConnect: () => call<{ url: string }>("POST", "/api/lastfm/connect"),
+  lastfmDisconnect: () => call<unknown>("POST", "/api/lastfm/disconnect"),
+  scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (s: AppSettings) => call<AppSettings>("PUT", "/api/settings", s),
 };

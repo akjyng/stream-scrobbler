@@ -1,7 +1,7 @@
 /** The review page: plays to review, providers, and settings (SPEC §8). */
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, type AppSettings, type Play, type PlayEdit, type ProviderInfo, type Status } from "./api.js";
+import { api, type AppSettings, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
 import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
 import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
 
@@ -68,6 +68,7 @@ const FILTERS: { id: string; label: string }[] = [
   { id: "unconfirmed", label: "Unconfirmed" },
   { id: "approved", label: "Approved" },
   { id: "scrobbled", label: "Scrobbled" },
+  { id: "rejected", label: "Rejected" },
   { id: "failed", label: "Failed" },
   { id: "deleted", label: "Deleted" },
   { id: "all", label: "All" },
@@ -117,6 +118,7 @@ function PlaysView() {
           </button>
         </p>
       )}
+      {filter === "approved" && <ScrobbleBar onDone={reload} />}
       {error !== undefined && <p class="bad">Couldn't load plays: {error}</p>}
       {data?.length === 0 && <p class="empty">Nothing here.</p>}
       <ul class="plays">
@@ -169,9 +171,14 @@ function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act
         <div class="meta">
           <Vod play={p} act={act} />
         </div>
-        <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
-          {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
-        </div>
+        {p.reviewStatus === "scrobbled" ? (
+          <div class="eligibility ok">Scrobbled{p.scrobbledAt !== null && ` ${new Date(p.scrobbledAt).toLocaleString()}`}</div>
+        ) : (
+          <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
+            {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
+          </div>
+        )}
+        {p.reviewNote !== null && <div class={`note ${p.reviewStatus === "approved" ? "warn" : "bad"}`}>{p.reviewNote}</div>}
       </div>
       <div class="actions">
         {p.deleted ? (
@@ -180,7 +187,7 @@ function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act
           </button>
         ) : (
           <>
-            {p.reviewStatus === "approved" ? (
+            {p.reviewStatus === "approved" || p.reviewStatus === "rejected" ? (
               <button type="button" onClick={() => act(() => api.unapprove(p.id), "Moved back to review.")}>
                 Unapprove
               </button>
@@ -316,6 +323,117 @@ function EditForm({ play: p, onSave, onCancel }: { play: Play; onSave: (edit: Pl
         </div>
       </form>
     </li>
+  );
+}
+
+function runSummary(r: ScrobbleRun): string {
+  if (r.error !== undefined) return r.error;
+  if (r.sent === 0 && r.skipped.length === 0) return "Nothing to scrobble.";
+  const parts = [`${String(r.scrobbled)} scrobbled`];
+  if (r.rejected > 0) parts.push(`${String(r.rejected)} rejected by Last.fm`);
+  if (r.failed > 0) parts.push(`${String(r.failed)} failed`);
+  if (r.waiting > 0) parts.push(`${String(r.waiting)} waiting (Last.fm's daily limit)`);
+  if (r.skipped.length > 0) parts.push(`${String(r.skipped.length)} not eligible yet`);
+  return `${parts.join(", ")}.`;
+}
+
+function ScrobbleBar({ onDone }: { onDone: () => void }) {
+  const { data } = usePoll<LastfmStatus>(api.lastfm, [], true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string>();
+  if (!data) return null;
+  if (!data.configured) return <p class="muted">Last.fm isn't set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env and restart the app.</p>;
+  if (!data.connected) {
+    return <p class="warn">{data.needsReconnect ? "Last.fm stopped accepting the stored sign-in." : "Not connected to Last.fm."} Connect under Settings.</p>;
+  }
+  const run = () => {
+    setBusy(true);
+    api.scrobble().then(
+      (r) => {
+        setResult(runSummary(r));
+        setBusy(false);
+        onDone();
+      },
+      (e: unknown) => {
+        setResult(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <div class="scrobble-bar">
+      <button type="button" class="primary" disabled={busy} onClick={run}>
+        {busy ? "Scrobbling…" : "Scrobble approved"}
+      </button>{" "}
+      <span class="muted">as {data.user}. Each play is sent once, timed at its estimated start.</span>
+      {result !== undefined && (
+        <p class="message" role="status">
+          {result}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LastfmSection() {
+  const { data, error, reload } = usePoll<LastfmStatus>(api.lastfm, []);
+  const [message, setMessage] = useState<string>();
+  const [link, setLink] = useState<string>();
+  if (error !== undefined) return <p class="bad">Couldn't load the Last.fm status: {error}</p>;
+  if (!data) return null;
+  const connect = () => {
+    api.lastfmConnect().then(
+      ({ url }) => {
+        // Not "noopener": that makes window.open return null, hiding whether it opened.
+        const opened = window.open(url, "_blank");
+        if (opened) opened.opener = null;
+        setLink(url);
+        setMessage(opened ? "Approve access in the Last.fm tab, then come back here." : "Open the Last.fm page below and approve access.");
+      },
+      (e: unknown) => setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  };
+  return (
+    <section class="settings" aria-label="Last.fm">
+      <h2>Last.fm</h2>
+      {!data.configured ? (
+        <p class="muted">Not set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env (from your Last.fm API account) and restart the app.</p>
+      ) : data.connected ? (
+        <p>
+          Connected as <strong>{data.user}</strong>.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              api.lastfmDisconnect().then(reload, () => undefined);
+            }}
+          >
+            Disconnect
+          </button>
+        </p>
+      ) : (
+        <p>
+          {data.needsReconnect ? "Last.fm stopped accepting the stored sign-in. " : "Not connected. "}
+          <button type="button" class="primary" onClick={connect}>
+            Connect Last.fm
+          </button>
+        </p>
+      )}
+      {data.blockedUntil !== null && <p class="warn">Waiting after a Last.fm error until {new Date(data.blockedUntil).toLocaleTimeString()}.</p>}
+      {data.lastRun && <p class="muted">Last scrobble ({new Date(data.lastRun.at).toLocaleString()}): {runSummary(data.lastRun)}</p>}
+      {message !== undefined && (
+        <p class="message" role="status">
+          {message}
+          {link !== undefined && (
+            <>
+              {" "}
+              <a href={link} target="_blank" rel="noreferrer noopener">
+                Last.fm sign-in page
+              </a>
+            </>
+          )}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -571,6 +689,8 @@ function SettingsView() {
 
   return (
     <section aria-label="Settings">
+      <LastfmSection />
+      <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">
         {SETTINGS.map((s) => (
           <div class="field" key={s.key}>

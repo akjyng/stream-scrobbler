@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { RecognisedTrack, RecognitionResult, SettingValue } from "@stream-scrobbler/provider-api";
 import { playedSec, type Play, type PlayState } from "../../core/plays.js";
 import { scrobbleEligibility, type Eligibility } from "../../core/eligibility.js";
+import { timestampProblem } from "../../core/lastfm.js";
 import type { ProviderSettingsStore, UsageStore } from "../providers/host.js";
 import { streamElapsedSec, vodLink, vodTimestampSec } from "../../core/stream-timing.js";
 import type { LiveStream } from "../twitch/helix.js";
@@ -75,6 +76,10 @@ export interface PlayRecord {
   };
   readonly eligibility: Eligibility;
   readonly deleted: boolean;
+  /** Why the play was rejected or failed, or why an approved play is waiting. */
+  readonly reviewNote: string | null;
+  /** When it was scrobbled (UTC ms). */
+  readonly scrobbledAt: number | null;
 }
 
 export type VodInfo =
@@ -136,10 +141,13 @@ interface PlayRow {
   vod_status: VodRecord["status"] | null;
   edits_json: string | null;
   deleted_at: number | null;
+  review_note: string | null;
+  scrobbled_at: number | null;
 }
 
 const PLAY_COLUMNS = `p.id, p.provider_id, p.channel, p.engine_json, p.review_status, p.stream_id, p.twitch_user_id,
-  p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status, p.edits_json, p.deleted_at
+  p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status, p.edits_json, p.deleted_at,
+  p.review_note, p.scrobbled_at
   FROM plays p LEFT JOIN vods v ON v.stream_id = p.stream_id`;
 
 export class Repository {
@@ -292,7 +300,7 @@ export class Repository {
     const rows = this.db
       .prepare(`SELECT ${PLAY_COLUMNS} ${where} ORDER BY p.estimated_start DESC LIMIT ?`)
       .all(...params, options.limit ?? 500) as unknown as PlayRow[];
-    return rows.map((r) => toRecord(r, timing));
+    return rows.map((r) => toRecord(r, timing, this.now()));
   }
 
   /** Apply reviewer edits, and drop the edits named in `revert`. False if there is no such play. */
@@ -316,8 +324,27 @@ export class Repository {
     const row = this.db.prepare("SELECT review_status FROM plays WHERE id = ?").get(id) as { review_status: ReviewStatus } | undefined;
     if (!row) return "missing";
     if (!from.includes(row.review_status)) return "conflict";
-    this.db.prepare("UPDATE plays SET review_status = ?, updated_at = ? WHERE id = ?").run(to, this.now(), id);
+    this.db.prepare("UPDATE plays SET review_status = ?, review_note = NULL, updated_at = ? WHERE id = ?").run(to, this.now(), id);
     return "ok";
+  }
+
+  /** Approved plays that aren't deleted, oldest start first (what "scrobble approved" sends). */
+  listApprovedPlays(timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
+    const rows = this.db
+      .prepare(`SELECT ${PLAY_COLUMNS} WHERE p.review_status = 'approved' AND p.deleted_at IS NULL`)
+      .all() as unknown as PlayRow[];
+    return rows.map((r) => toRecord(r, timing, this.now())).sort((a, b) => a.estimatedStart - b.estimatedStart);
+  }
+
+  /** Record what happened when an approved play was sent. False unless the play is approved. */
+  setScrobbleResult(id: string, status: "scrobbled" | "rejected" | "failed" | "approved", note: string | null): boolean {
+    const now = this.now();
+    return (
+      this.db
+        .prepare(`UPDATE plays SET review_status = ?, review_note = ?, scrobbled_at = ?, updated_at = ?
+          WHERE id = ? AND review_status = 'approved'`)
+        .run(status, note, status === "scrobbled" ? now : null, now, id).changes > 0
+    );
   }
 
   /** Set a play's own VOD offset adjustment. False if there is no such play. */
@@ -327,7 +354,7 @@ export class Repository {
 
   getPlay(id: string, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord | undefined {
     const row = this.db.prepare(`SELECT ${PLAY_COLUMNS} WHERE p.id = ?`).get(id) as PlayRow | undefined;
-    return row ? toRecord(row, timing) : undefined;
+    return row ? toRecord(row, timing, this.now()) : undefined;
   }
 
   /** Engine state to resume with: open plays plus plays closed recently enough to reopen. */
@@ -386,7 +413,13 @@ function vodInfo(row: PlayRow, elapsed: number | null, timing: StreamTimingSetti
   return { status: row.vod_status === "none" ? "none" : "pending" };
 }
 
-function toRecord(row: PlayRow, timing: StreamTimingSettings): PlayRecord {
+function eligibilityAt(base: Eligibility, startedAt: number, now: number): Eligibility {
+  if (!base.eligible) return base;
+  const problem = timestampProblem(startedAt, now);
+  return problem === undefined ? base : { eligible: false, reason: problem };
+}
+
+function toRecord(row: PlayRow, timing: StreamTimingSettings, now: number): PlayRecord {
   const play = JSON.parse(row.engine_json) as Play;
   const edits = (row.edits_json === null ? {} : JSON.parse(row.edits_json)) as PlayEdits;
   const has = (k: EditableField) => Object.hasOwn(edits, k);
@@ -437,7 +470,9 @@ function toRecord(row: PlayRow, timing: StreamTimingSettings): PlayRecord {
       durationSec: play.track.durationSec ?? null,
       estimatedStart: play.estimatedStart,
     },
-    eligibility: scrobbleEligibility({ durationSec: durationSec ?? undefined, playedSec: played }),
+    eligibility: eligibilityAt(scrobbleEligibility({ durationSec: durationSec ?? undefined, playedSec: played }), estimatedStart, now),
     deleted: row.deleted_at !== null,
+    reviewNote: row.review_note,
+    scrobbledAt: row.scrobbled_at,
   };
 }

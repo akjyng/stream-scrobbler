@@ -1,4 +1,6 @@
 /** Wires the app together: data directory, database, providers, pipeline and HTTP server. */
+import { LastfmClient } from "./lastfm/client.js";
+import { LastfmService } from "./lastfm/service.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -119,6 +121,17 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.log && { log: deps.log }),
   });
 
+  const lastfmKey = deps.env.LASTFM_API_KEY?.trim() ?? "";
+  // LASTFM_API_SECRET is accepted as an alias: Last.fm's account page calls it "Shared secret".
+  const lastfmSecret = (deps.env.LASTFM_SHARED_SECRET ?? deps.env.LASTFM_API_SECRET)?.trim() ?? "";
+  const lastfmConfigured = [lastfmKey, lastfmSecret].every((v) => v !== "" && !v.startsWith("your-"));
+  if (!lastfmConfigured) deps.log?.("info", "Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET to scrobble");
+  const lastfm = new LastfmService({
+    repo,
+    api: lastfmConfigured ? new LastfmClient({ apiKey: lastfmKey, sharedSecret: lastfmSecret, fetch: deps.fetch }) : undefined,
+    ...(deps.log && { log: (level: "info" | "warn", message: string) => deps.log?.(level, message) }),
+  });
+
   let boundPort = config.port;
   const server = await buildServer({
     repo,
@@ -128,6 +141,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     isAllowedOrigin: (origin) => originChecker({ port: boundPort, extensionId: config.extensionId })(origin),
     version: VERSION,
     ...(vods && { vods }),
+    lastfm,
   });
 
   const timer = setInterval(() => {
