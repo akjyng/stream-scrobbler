@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "id": "40952121085", "user_id": "101051819", "user_login": "somechannel", "user_name": "SomeChannel",
+      "game_id": "21779", "game_name": "League of Legends", "type": "live", "title": "music + games",
+      "tags": ["English"], "viewer_count": 7342, "started_at": "2026-12-14T18:00:00Z", "language": "en",
+      "thumbnail_url": "https://static-cdn.jtvnw.net/previews-ttv/live_user_somechannel-{width}x{height}.jpg",
+      "tag_ids": [], "is_mature": false
+    }
+  ],
+  "pagination": {}
+}
