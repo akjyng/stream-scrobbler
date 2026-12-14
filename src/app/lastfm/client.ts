@@ -63,6 +63,17 @@ export class LastfmClient {
     return { name: parsed.data.session.name, key: parsed.data.session.key };
   }
 
+  /**
+   * Check the API key and shared secret with a signed auth.getToken call (no side effects:
+   * the token is discarded). Throws a LastfmError of kind "config" if they're wrong.
+   */
+  async checkCredentials(): Promise<void> {
+    const body = await this.call({ method: "auth.getToken" });
+    if (!z.looseObject({ token: z.string().min(1) }).safeParse(body).success) {
+      throw new LastfmError("transient", "Last.fm sent an unexpected auth.getToken response");
+    }
+  }
+
   /** Scrobble up to 50 items (see scrobbleBatches). */
   async scrobble(sessionKey: string, items: readonly ScrobbleItem[]): Promise<ScrobbleOutcome[]> {
     const body = await this.call({ method: "track.scrobble", sk: sessionKey, ...scrobbleParams(items) });

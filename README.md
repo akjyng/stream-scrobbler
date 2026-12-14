@@ -110,9 +110,34 @@ VODs: Twitch mutes copyrighted songs, and many streamers keep music out of their
 (a separate VOD audio track in OBS). The link still lands at the right moment of the broadcast.
 
 The link aims 10 seconds before the song (`vodOffsetSec`, after subtracting
-`streamLatencySec`, 5 s by default). Change either with `PUT /api/settings`, or shift one play's
-link with `PATCH /api/plays/<id>` and `{"vodOffsetAdjustSec": 15}`. If a VOD wasn't found
-yet or was deleted, `POST /api/plays/<id>/vod/recheck` looks again.
+`streamLatencySec`, 5 s by default). Change either under **Settings**, or shift one play's
+link with **Edit → VOD link offset**. If a VOD wasn't found yet or was deleted, **recheck**
+next to the link looks again.
+
+## Scrobbling to Last.fm
+1. Create an API account at https://www.last.fm/api/account/create (any application name;
+   the callback URL can be left empty). Put the **API key** and **Shared secret** in `.env`:
+   ```
+   LASTFM_API_KEY=...
+   LASTFM_SHARED_SECRET=...
+   ```
+   and restart the app. `npm run test:live` checks them with one harmless signed request.
+2. In the review page, **Settings → Connect Last.fm**, and approve access on the Last.fm page
+   that opens. You come back to a page saying "Connected as …". The session is stored in
+   `data/scrobbler.db` and lasts until you disconnect or revoke it on Last.fm.
+3. Approve plays, then **Approved → Scrobble approved**.
+
+What gets sent: each approved play that Last.fm will accept: longer than 30 s, heard for half
+its length or 4 minutes (whichever is less), and started within the last 14 days. The
+timestamp is the song's estimated **start**, not when it was detected; your edits (artist,
+title, album, length, start) are what's sent. Plays that aren't eligible stay approved, with
+the reason shown.
+
+After sending, a play is *Scrobbled*, or *Rejected* with Last.fm's reason (for example a
+filtered artist). If Last.fm's daily limit is hit, plays stay approved and you can try again
+later. A play is never sent twice: if Last.fm's answer can't be read, or the app stopped while
+sending, the play is marked *Failed* with a note to check your Last.fm profile before approving
+it again.
 
 ## Development commands
 ```bash

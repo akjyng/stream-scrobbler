@@ -39,6 +39,13 @@ describe("LastfmClient", () => {
     expect(sig).toBe(apiSig(rest, "SECRET"));
   });
 
+  it("checks credentials with a signed auth.getToken", async () => {
+    const { fn, sent } = fakeFetch([json({ token: "T" }), json({ error: 13, message: "Invalid method signature supplied" }, 403)]);
+    await client(fn).checkCredentials();
+    expect(Object.fromEntries(sent[0]?.body ?? [])).toMatchObject({ method: "auth.getToken", api_key: "KEY" });
+    await expect(client(fn).checkCredentials()).rejects.toMatchObject({ kind: "config", code: 13 });
+  });
+
   it("scrobbles a batch with the session key and returns per-track outcomes", async () => {
     const { fn, sent } = fakeFetch([json({ scrobbles: { "@attr": { accepted: 1, ignored: 0 }, scrobble: { ignoredMessage: { code: "0", "#text": "" } } } })]);
     const out = await client(fn).scrobble("SK", [{ id: "p1", artist: "A", title: "T", startedAt: 1_765_745_563_000 }]);
