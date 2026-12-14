@@ -12,3 +12,16 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0004 | [Vitest, with live API checks opt-in](0004-vitest-and-live-checks.md) | Accepted |
 | 0005 | [ESLint with type-aware typescript-eslint rules](0005-eslint.md) | Accepted |
 | 0006 | [gitleaks secret scan as a versioned pre-commit hook](0006-secret-scan-hook.md) | Accepted |
+| 0007 | [Browser extension for capture, local app for everything else](0007-extension-plus-local-app.md) | Accepted |
+| 0008 | [Recognition via AudD's per-clip endpoint, behind a provider interface](0008-recognition-provider.md) | Superseded by 0014 |
+| 0009 | [Fixed-interval sampling; confirmation by agreeing start times](0009-sampling-and-confirmation.md) | Accepted |
+| 0010 | [SQLite via Node's built-in `node:sqlite`](0010-sqlite-node-builtin.md) | Accepted |
+| 0011 | [Fastify for the local HTTP server; zod for runtime validation](0011-fastify-and-zod.md) | Accepted |
+| 0012 | [Protecting the local app: loopback only, pairing token, strict CORS](0012-localhost-security.md) | Accepted |
+| 0013 | [Preact for the review UI; esbuild for bundling](0013-ui-and-extension-build.md) | Accepted |
+| 0014 | [Recognition via an unofficial recognition endpoint, behind a provider interface](0014-unofficial-recognition-endpoint.md) | Superseded by 0015 |
+| 0015 | [Recognition providers as plugins behind a versioned interface](0015-recognition-provider-plugins.md) | Accepted |
+| 0016 | [Loading providers: npm packages from a config file, in-process, no remote install](0016-provider-loading.md) | Accepted |
+| 0017 | [Bundled provider: AudD (AcoustID assessed)](0017-bundled-provider-audd.md) | Accepted |
+| 0018 | [Metadata lookup stays internal, not pluggable](0018-metadata-lookup-internal.md) | Accepted |
+| 0019 | [Repository layout: npm workspaces](0019-npm-workspaces.md) | Accepted |

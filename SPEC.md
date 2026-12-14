@@ -1,0 +1,537 @@
+# Livestream Scrobbler — Specification
+
+## 1. Overview
+
+Livestream Scrobbler identifies the songs played on a livestream you are watching, keeps a
+reviewable record of them, and scrobbles the ones you approve to Last.fm. It works like
+web-scrobbler, but for livestreams, where the music is just audio in a video stream with no
+track metadata.
+
+Song recognition is done by **recognition providers**: plugins you choose and install
+separately (§3). Twitch is the first supported site. The capture method works on any browser tab, so other
+sites (e.g. YouTube live) can be added later mainly by adding site-specific metadata lookups.
+
+### Goals
+- Identify songs in a Twitch stream you are watching, using short audio clips from the tab.
+- Record, for each confirmed song: artist, title, album (if known), track duration (if
+  known), detection time (UTC), estimated track start time (UTC), stream elapsed time,
+  channel, and a VOD link at the right timestamp when the channel has public VODs.
+- A review list for editing, deleting and approving entries.
+- Scrobble approved entries to Last.fm, following Last.fm's rules.
+
+### Non-goals (this version)
+- Monitoring streams you are not watching (no server-side stream capture).
+- Building a fingerprint catalogue: recognition uses external services, through plugins.
+- Installing providers from inside the app, or downloading provider code (see §13).
+- Multi-user use or hosting; it is a single-user tool that runs on your own machine.
+- "Now playing" updates to Last.fm.
+
+## 2. Architecture
+
+Two runtime parts, both TypeScript, plus recognition provider packages loaded by the local app:
+
+```
+ Chrome                                      Your machine (localhost only)
+┌────────────────────────────────────┐      ┌──────────────────────────────────────────────┐
+│ Extension (Manifest V3)            │      │ Local app (Node.js)                          │
+│                                    │ HTTP │                                              │
+│  toolbar click ─► service worker ──┼─────►│  /api/clips ─► Provider host ─► [provider]   │
+│   (tabCapture stream id)           │      │                    │          (plugin pkg)   │
+│        │                           │      │                    ▼                         │
+│        ▼                           │      │          Confirmation & dedup                │
+│  offscreen document                │      │                    │                         │
+│   - plays tab audio back to you    │      │                    ▼                         │
+│   - takes PCM clips in the format  │      │  SQLite ◄── Timing & VOD (Twitch Helix)      │
+│     the active provider asks for   │      │     │                                        │
+│                                    │      │     └──► Review UI + API ──► Last.fm         │
+│  side panel ──── review UI ────────┼─────►│                                              │
+└────────────────────────────────────┘      └──────────────────────────────────────────────┘
+```
+
+**Extension**: captures audio and nothing else. It holds no API secrets and knows nothing
+about providers beyond the audio format to deliver.
+- *Service worker*: after you click the toolbar button on a tab, it gets a tab-capture stream
+  id (`chrome.tabCapture.getMediaStreamId`) and starts the offscreen document. It works out
+  the channel from the tab URL (`twitch.tv/<channel>`).
+- *Offscreen document*: opens the tab's audio stream and routes it back to the speakers,
+  because capturing a tab otherwise mutes it for you. It asks the local app for the **capture
+  parameters** (sample rate, channels, clip length, interval; derived from the active
+  provider, §3.3). On each interval it takes a clip of raw audio, converts it to 16-bit PCM at
+  the requested rate and channel count (Web Audio API, no encoder), and posts it to the local
+  app.
+- *Side panel*: shows the review UI served by the local app, plus capture status.
+
+**Local app**: everything else.
+- HTTP API on `127.0.0.1` for the extension and the review UI.
+- **Provider host**: loads the provider packages listed in the provider config, validates
+  them, applies their declared limits, and passes clips to the active provider (§3).
+- Confirmation/dedup engine (pure logic, §4).
+- Metadata lookup for track duration (§3.6).
+- Twitch Helix client for stream metadata and VODs.
+- Last.fm client (web auth, signing, scrobbling).
+- SQLite storage.
+- Serves the review UI, also usable in a normal browser tab at `http://127.0.0.1:<port>/`.
+
+### Packages
+The repository is an npm workspace:
+
+| Package | Role |
+|---|---|
+| `@stream-scrobbler/provider-api` | The stable provider contract: TypeScript types, the API version constant, no runtime dependencies. The only thing a provider needs to depend on. |
+| `@stream-scrobbler/provider-testkit` | A conformance test suite and audio helpers for provider authors (dev dependency only). |
+| `@stream-scrobbler/provider-fake` | A scriptable provider for tests and demos. It recognises nothing real. |
+| `@stream-scrobbler/provider-audd` | The bundled, legitimate provider (AudD, §3.5). |
+| root (`stream-scrobbler`) | The local app and the extension. Depends on `provider-api`, never on a specific provider. |
+
+Third-party providers live in their own packages and repositories and are installed by the
+user (§3.4).
+
+### Stack
+| Concern | Choice | Record |
+|---|---|---|
+| Language/runtime | TypeScript (strict), Node.js 22+ | 0001 |
+| Architecture | Extension for capture, local app for the rest | 0007 |
+| Recognition | Plugin providers behind a versioned interface | 0015 (replaces 0014) |
+| Provider loading | npm packages listed in a config file, loaded at startup, in-process | 0016 |
+| Bundled provider | AudD (AcoustID assessed and rejected) | 0017 |
+| Metadata lookup | Internal, fixed chain; not pluggable | 0018 |
+| Repository layout | npm workspaces | 0019 |
+| Sampling & confirmation | Fixed interval; confirmation by agreeing start times | 0009 |
+| Storage | SQLite via Node's built-in `node:sqlite` | 0010 |
+| Local HTTP server & validation | Fastify; zod for every external payload | 0011 |
+| Extension ↔ app security | Loopback binding, pairing token, CORS locked to the extension | 0012 |
+| UI and extension build | Preact for the review UI; esbuild bundles | 0013 |
+
+Records are in `docs/decisions/`.
+
+## 3. Capture and recognition providers
+
+### 3.1 Capture loop
+1. You open a Twitch stream in Chrome and click the extension's toolbar button. That click is
+   the user gesture tab capture requires.
+2. The offscreen document fetches the capture parameters (§3.3) and takes a clip of
+   `clipLengthSec` every `captureIntervalSec`, as 16-bit PCM in the provider's requested
+   format.
+3. Each clip is posted to the local app with: channel, tab URL, `capturedAt` (UTC ms, the
+   wall-clock time the clip *started*), sample rate, channel count and length.
+4. The provider host checks the provider's limits (§7), calls the active provider, records an
+   **observation** from the result and runs the confirmation engine. Clips are not stored.
+5. Capture stops when you click the button again, or close or navigate away from the tab.
+   It pauses while no provider is active, or while the provider is rate-limited, out of
+   quota or failing (§7).
+
+### 3.2 The provider contract (`@stream-scrobbler/provider-api`)
+A provider package's default export is a `RecognitionProvider`:
+
+```ts
+export const PROVIDER_API_VERSION = 1;
+
+interface RecognitionProvider {
+  manifest: ProviderManifest;
+  create(ctx: ProviderContext): Promise<ProviderInstance>;
+}
+
+interface ProviderManifest {
+  id: string;                 // stable, e.g. "audd"; lowercase, [a-z0-9-]
+  name: string;               // shown in the UI
+  version: string;            // the package's semver
+  apiVersion: number;         // PROVIDER_API_VERSION it was built against
+  description: string;
+  homepage?: string;
+  official: boolean;          // false = uses an undocumented/unofficial service; UI shows a warning
+  audio: {
+    sampleRate: number;       // e.g. 16000, 44100
+    channels: 1 | 2;
+    clipLengthSec: { min: number; max: number; default: number };
+  };
+  limits: {
+    minIntervalSec: number;   // never call more often than this
+    maxPerHour?: number;
+    maxPerDay?: number;
+    billing: "free" | "quota" | "per-request";  // drives usage warnings in the UI
+  };
+  settings: SettingField[];   // what the user must/can configure (API keys etc.)
+  capabilities: {
+    songOffset: boolean;      // returns the position within the song
+    duration: boolean;        // returns track duration
+  };
+}
+
+type SettingField = {
+  key: string; label: string; description?: string; required: boolean;
+} & (
+  | { type: "secret" }                                          // API keys; never shown back
+  | { type: "string"; default?: string }
+  | { type: "number"; default?: number; min?: number; max?: number }
+  | { type: "boolean"; default?: boolean }
+  | { type: "select"; options: { value: string; label: string }[]; default?: string }
+);
+
+interface ProviderContext {
+  settings: Readonly<Record<string, string | number | boolean>>;  // validated against manifest.settings
+  fetch: typeof fetch;        // provided by the host (timeouts, test injection)
+  log: (level: "debug" | "info" | "warn" | "error", msg: string, data?: object) => void;
+}
+
+interface ProviderInstance {
+  recognise(clip: AudioClip, opts: { signal: AbortSignal }): Promise<RecognitionResult>;
+  dispose?(): Promise<void>;
+}
+
+interface AudioClip {
+  pcm: Int16Array;            // interleaved 16-bit PCM in manifest.audio format
+  sampleRate: number;
+  channels: 1 | 2;
+  capturedAt: number;         // UTC ms when the clip started
+}
+
+type RecognitionResult =
+  | { kind: "match"; track: RecognisedTrack }
+  | { kind: "no-match" }
+  | { kind: "error"; reason: "rate-limited" | "quota" | "auth" | "unavailable" | "bad-input" | "transient";
+      message: string; retryAfterSec?: number };
+
+interface RecognisedTrack {
+  artist: string; title: string; album?: string; releaseYear?: number;
+  songOffsetSec?: number;     // position within the song where the clip occurred
+  durationSec?: number;
+  providerTrackId?: string;   // stable id within this provider (used for grouping)
+  isrc?: string;
+  links?: { label: string; url: string }[];
+  notes?: string[];           // e.g. "plays faster than the original"
+}
+```
+
+Rules of the contract:
+- **Providers receive raw PCM** and do their own encoding or fingerprinting. The core makes no
+  assumption about any provider's wire format.
+- **"No match" is a result, not an error.** Providers map their service's "processed but
+  nothing found" response to `no-match`.
+- Providers return typed errors rather than throwing. If one throws anyway, the host treats it
+  as `unavailable`. Each call has a host-enforced timeout (default 20 s) through `signal`.
+- **Versioning.** `apiVersion` is an integer. Additive, optional changes keep the number;
+  anything breaking increments it. The host lists the API versions it supports and refuses
+  others with a clear message. `provider-api` follows semver aligned with that number.
+- `provider-api` has no runtime dependencies, so depending on it costs a provider nothing.
+
+### 3.3 Capture parameters
+The host combines the active provider's manifest with your settings:
+- sample rate and channels come from `manifest.audio`;
+- `clipLengthSec` is your setting, clamped to the manifest's `min`/`max`;
+- `captureIntervalSec = max(your setting, manifest.limits.minIntervalSec)`.
+The extension fetches them from `GET /api/capture-config` at start and whenever the active
+provider or settings change.
+
+### 3.4 Installing and loading providers
+- Providers are ordinary npm packages. User-installed providers go in a **provider directory**
+  inside the app's data folder (`data/providers/`, a plain npm project, git-ignored), so they
+  never become dependencies of the core: `cd data/providers && npm install <package or path>`.
+  Bundled providers (`provider-audd`, `provider-fake`) resolve from the core's own workspace.
+- `data/providers.json` lists the packages to load, and which one is active:
+  ```json
+  { "providers": ["@stream-scrobbler/provider-audd"], "active": "audd" }
+  ```
+  A fresh install lists the bundled AudD provider, with nothing active until it's configured.
+  The fake provider is never listed by default.
+- At startup the host imports each listed package (provider directory first, then the core's
+  workspace). It validates the manifest (zod), checks `apiVersion` and checks that ids are
+  unique. A provider that fails any check is shown in the UI with the reason and is otherwise
+  ignored; one bad provider never stops the app.
+- Changing the list requires a restart. Changing the active provider or its settings does not.
+- **Trust.** A provider runs in-process with the same permissions as the app: it can read your
+  settings and files and make network calls. Installing one means trusting it like any npm
+  package. The app doesn't sandbox providers. The UI marks providers whose manifest says
+  `official: false`.
+- **No remote install.** The app never downloads or installs provider code itself (see §13).
+
+### 3.5 Bundled provider: AudD
+`@stream-scrobbler/provider-audd` uses AudD's standard recognition endpoint (one request per
+clip). Assessment and choice are in record 0017. In short: AudD recognises short excerpts from
+anywhere in a song and returns the position within the song; AcoustID, though free, only
+identifies whole recordings from their start, so it can't serve this use.
+- Manifest:
+  - audio: 44.1 kHz mono, clip 5–12 s (default 10);
+  - `minIntervalSec` 15, `billing: "per-request"`;
+  - one required `secret` setting (API token) and an optional daily cap;
+  - capabilities: `songOffset` and `duration`.
+- It encodes the PCM as WAV in memory and posts it with `return=apple_music,spotify` for
+  duration. It maps responses as follows:
+  - `status=success` with `result=null` → `no-match`;
+  - `timecode` → `songOffsetSec`;
+  - Spotify `duration_ms` / Apple Music `durationInMillis` → `durationSec`;
+  - error codes → typed errors (auth / quota / bad-input / transient).
+- Cost: after AudD's free trial requests, every clip is billed. The UI shows usage against
+  the daily cap.
+
+### 3.6 Metadata lookup (not pluggable)
+If the provider doesn't return a duration, the core looks it up through an internal
+`MetadataSource` chain: the iTunes Search API (search by artist and title), then Last.fm
+`track.getInfo`. Otherwise it's left unknown, and you can enter it in the review UI. Results
+are cached. This chain is an internal interface and not a plugin point: see record 0018 for
+why.
+
+## 4. Confirmation and deduplication
+
+A single match does not prove a song was heard: talking over the music causes both misses and
+false positives. The engine is pure, deterministic logic.
+
+**Implied start.** For a match observation,
+`impliedStart = capturedAt − songOffsetSec`. Two clips of the same playback should give nearly
+the same implied start; this is the same thing as "the song offset advanced by the real time
+between the clips".
+
+**Song key.** Normalised `artist + title`: case-folded, whitespace collapsed, and featured-artist
+suffixes and bracketed tags stripped (e.g. `feat. X`, `(Remastered 2011)`), so that
+cosmetic differences still group together. When the provider returns a `providerTrackId`, the key
+is `<provider id>:<providerTrackId>` instead.
+
+**Play.** A play is one playback of one song. A new match observation joins an existing play
+when it has the same song key and `|impliedStart − play.estimatedStart| ≤ startToleranceSec`
+(default 10 s). Otherwise it starts a new play. So:
+- repeated detections of the same playback collapse into one entry (dedup);
+- the same song played again later becomes a separate entry (its implied start differs).
+
+**Providers without song offsets.** If the active provider doesn't report `songOffsetSec`
+(`capabilities.songOffset = false`), the implied start can't be computed. In that case:
+- observations of the same song key join the same play while the gap between them is at most
+  `playGapSec`;
+- `estimatedStart` falls back to the first match's `capturedAt`, and the entry is marked
+  "start time approximate";
+- confirmation still needs `minConfirmations` matches, but without the timing check.
+
+**Confirmation.** A play is *confirmed* once it has at least `minConfirmations` (default 2)
+agreeing match observations. Before that it is *unconfirmed*. Unconfirmed plays are kept,
+shown under a separate filter in the review UI, and never scrobbled unless you approve one
+by hand.
+
+**Misses.** No-match observations and matches for other songs do not end a play: a streamer
+talking for 20 s mid-song produces a gap, not two entries. A play is *closed* when either:
+- a different song is confirmed with an implied start after this play's last observation, or
+- nothing has matched it for `playGapSec` (default 90 s), or its known duration has elapsed
+  since `estimatedStart`, whichever comes first.
+
+**Estimates on a play.**
+- `estimatedStart` is the median implied start of its observations. That is robust to one
+  bad offset.
+- `detectedAt` is the `capturedAt` of the first match observation.
+- `heardFrom` / `heardUntil` run from the first matching clip's start to the last matching clip's end.
+- `playedSec = min(heardUntil, estimatedStart + duration) − max(heardFrom, estimatedStart)`,
+  a lower bound on how long you actually listened. It is used for Last.fm eligibility.
+  With 30 s sampling it can undercount by up to one interval.
+
+All thresholds (`minConfirmations`, `startToleranceSec`, `playGapSec`, `clipLengthSec`,
+`captureIntervalSec`) are configurable in the settings page and stored in SQLite.
+
+## 5. Stream timing and VODs (Twitch)
+
+**Stream lookup.** On the first clip from a channel, and then every `streamRefreshSec`
+(default 120 s), the local app calls Helix *Get Streams* (`user_login=<channel>`) and caches
+the stream `id`, `user_id` and `started_at`.
+
+**Latency.** You hear the stream later than it was broadcast. Wall-clock times (detection and
+start time, which are what Last.fm cares about) are your listening times. Positions in the
+stream and VOD subtract a `streamLatencySec` (default 5 s, adjustable) to convert back to
+broadcast time.
+
+**Stream elapsed time** = `estimatedStart − streamLatencySec − started_at`.
+
+**VOD link.** Helix *Get Videos* (`user_id`, `type=archive`) is searched for the video whose
+`stream_id` equals the live stream's `id`. The link is
+`https://www.twitch.tv/videos/<video id>?t=<h>h<m>m<s>s`, with
+`t = elapsed + vodOffsetSec + entry.vodOffsetAdjustSec`:
+- `vodOffsetSec` is global (default −10 s), so the link lands just before the song starts;
+- `vodOffsetAdjustSec` is per entry, editable in the review UI.
+
+**Muted audio.** Get Videos returns `muted_segments` (`offset`, `duration`). If the link's
+target falls in a muted segment, the UI shows the link anyway, with a note ("this part of the
+VOD may be muted"). It is not treated as an error.
+
+**Edge cases**
+- *Channel offline* (Get Streams returns nothing): matches are still recorded with channel and
+  times. Elapsed time and VOD link are left empty, and the capture status shows "channel
+  appears offline".
+- *VODs disabled or not public* (no matching archive): no link; the entry shows "no VOD
+  available". The lookup is retried a limited number of times, because the archive can appear
+  after the stream starts.
+- *Stream ends mid-session*, or a *new stream* starts (the stream `id` changes): entries keep
+  the stream `id` that was live when they were detected. A later stream never re-links them.
+- *VOD deleted later*: links aren't re-checked automatically; a "recheck VOD" action does it.
+
+## 6. Last.fm
+
+### Authentication (web auth flow)
+1. From the settings page, "Connect Last.fm" opens
+   `https://www.last.fm/api/auth/?api_key=<key>&cb=http://127.0.0.1:<port>/lastfm/callback`.
+2. Last.fm redirects back with `token`. The app calls `auth.getSession` (signed) and stores the
+   **session key** in SQLite. The session key doesn't expire unless you revoke it.
+3. A revoked key (error 9) marks the connection as disconnected and prompts you to reconnect.
+
+### Signing
+Every authenticated call carries `api_sig = md5(concat(sorted(name+value for each param,
+excluding format and callback)) + shared_secret)`, UTF-8. Pure function, tested against known
+vectors.
+
+### Eligibility (enforced before any scrobble; pure functions)
+- Track duration must be **> 30 s**.
+- The track must have played for **≥ min(duration / 2, 240 s)**, judged by `playedSec` (§4).
+- If duration is unknown, the track is eligible only if `playedSec ≥ 240 s`. Otherwise you
+  have to enter a duration in the review UI first.
+- The scrobble **timestamp is the track's estimated start time** in UTC Unix seconds, never the
+  detection time.
+- Timestamps older than Last.fm accepts (about 14 days, to be confirmed) are flagged in the UI
+  before you try.
+
+The UI shows why an ineligible entry is ineligible. Approving it is allowed; scrobbling it
+is not.
+
+### Scrobbling
+- "Scrobble approved" sends approved, eligible, not-yet-scrobbled entries via `track.scrobble`,
+  in batches of up to 50, with `artist`, `track`, `timestamp`, `album` and `duration` when
+  known.
+- The per-track response is checked: accepted → *scrobbled*; ignored (with Last.fm's ignored
+  code and message) → *rejected*, reason shown.
+- Errors: invalid session → reconnect prompt; service offline/temporarily unavailable or
+  rate-limited → retry with back-off (§7); invalid parameters → mark the entry failed with the
+  message.
+- An entry is never sent twice once it is *scrobbled* (idempotent by entry id).
+
+## 7. Errors, limits and back-off
+
+- **Back-off.** Every external call made by the core uses exponential back-off with jitter
+  (base 1 s, cap 60 s, max 5 attempts) on network errors, HTTP 5xx, 429 and "temporarily
+  unavailable" errors. The back-off logic is pure and tested with fake timers.
+- **Provider limits (enforced by the host, not trusted to the provider).**
+  - Never call more often than `minIntervalSec`.
+  - Stop at `maxPerHour`/`maxPerDay` (or your lower daily cap).
+  - A clip arriving early is dropped, not queued.
+  - Clips are never retried: a stale clip is worth little, and the next one is coming.
+- **Provider errors.**
+  - `rate-limited` → pause for `retryAfterSec`, or a growing back-off up to 10 minutes;
+  - `quota` → pause until the next day or until settings change;
+  - `auth` → pause, and the settings page flags the provider's secret;
+  - `unavailable` (including a provider that threw) → growing back-off. After repeated
+    failures the side panel shows "recognition unavailable" with the provider's message;
+  - `transient` → no pause;
+  - `bad-input` → logged; the next clip continues.
+  The side panel always says why capture is paused.
+- **Usage.** The host counts calls per provider, per day and in total, and shows them. For
+  `billing` `quota`/`per-request` providers, the UI shows usage against the daily cap.
+- **Twitch.** Uses an app access token (client-credentials). It refreshes the token on 401 and
+  respects the `Ratelimit-Remaining` / `Ratelimit-Reset` headers.
+- **Last.fm.** Stays well under its published per-key rate; batches scrobbles.
+- **iTunes Search.** Low volume (one lookup per new track, cached); backs off on 403/429.
+
+## 8. Review UI
+
+One page, served by the local app and shown both in the extension side panel and in a browser
+tab:
+- **List** of plays, newest first, filterable by status: *unconfirmed*, *pending review*,
+  *approved*, *scrobbled*, *rejected/failed*.
+- Each row: artist, title, album, duration, estimated start (local time, with UTC on hover),
+  stream elapsed time, channel, VOD link (with muted note if relevant), confirmations count,
+  eligibility status and reason.
+- **Actions:** edit (artist, title, album, duration, start time, VOD offset), delete, approve,
+  un-approve, "scrobble approved".
+- **Settings:** thresholds and intervals (§4, §5, §7), Last.fm connect/disconnect.
+- **Providers:**
+  - lists every provider in `providers.json` with name, version, API version, official or
+    unofficial, load status (or the reason it failed), capabilities, and usage today/total;
+  - a selector for the active provider;
+  - a **settings form generated from the provider's `settings` declarations**: the field
+    type, label, description, required flag, defaults, min/max and options all come from the
+    manifest. The form validates against them before saving;
+  - secrets show as "set" or "not set" and can only be replaced, never read back;
+  - a "test" button that sends one short silent clip, to check the provider is reachable and
+    configured (one request, labelled as such).
+- Live updates while capture runs (polling the local API is enough).
+
+## 9. Security and privacy
+
+- Core secrets (Twitch client id/secret, Last.fm API key/secret) live only in the local app's
+  `.env`; the extension has none.
+- Provider settings, secrets included, are entered in the settings page and stored in the
+  SQLite file. Alternatively, they can be given as environment variables
+  `SCROBBLER_PROVIDER_<ID>_<KEY>`, which take precedence. Stored secrets are never returned by
+  the API. The Last.fm session key is stored in the SQLite file,
+  which is git-ignored.
+- The local app binds to `127.0.0.1` only.
+- Any website could send requests to a localhost port, so state-changing endpoints require a
+  **pairing token**. The app generates it on first run and you paste it into the extension
+  once. CORS allows only the extension's origin and the app's own pages.
+- Clips are handed to the active provider and then discarded; the core never writes audio to
+  disk. What leaves the machine depends on the provider: audio for AudD, possibly only a
+  fingerprint for others. Each provider's README must say which.
+- Providers are trusted code (§3.4). Only install providers you trust.
+
+## 10. Configuration
+
+`.env` (core secrets and port); `data/providers.json` (which providers to load, §3.4); and
+settings in SQLite (editable in the UI, including per-provider settings):
+
+| Setting | Default |
+|---|---|
+| `captureIntervalSec` | 30 |
+| `clipLengthSec` | 10 |
+| `minConfirmations` | 2 |
+| `startToleranceSec` | 10 |
+| `playGapSec` | 90 |
+| `streamRefreshSec` | 120 |
+| `streamLatencySec` | 5 |
+| `vodOffsetSec` | −10 |
+
+## 11. Testing
+
+- **Unit tests (TDD) for all pure logic:** implied start and start-time estimation,
+  play grouping, confirmation and dedup, play closing, `playedSec`, Last.fm eligibility, api_sig
+  signing, stream elapsed time, VOD offset and URL formatting, muted-segment detection,
+  back-off schedules.
+- **Provider system first, against the fake provider:**
+  - loading from config;
+  - manifest validation and API-version refusal;
+  - isolation of a failing provider;
+  - limit enforcement (interval, hourly/daily caps);
+  - each error kind's pause behaviour and timeouts;
+  - capture-parameter derivation;
+  - settings validation driven by the manifest;
+  - secret masking.
+- **Provider conformance suite** (`provider-testkit`): every provider package runs it, with its
+  HTTP mocked. It checks:
+  - the manifest is valid;
+  - silence gives `no-match` or a typed error, never a throw;
+  - it honours `signal`;
+  - its results match the schema.
+- **External APIs mocked** (AudD, iTunes Search, Twitch, Last.fm) using recorded/realistic
+  payloads, including no-match responses, changed/unparseable responses, error responses,
+  offline channel, no VOD and rate-limit responses.
+- **Local API tests** with Fastify's request injection against an in-memory SQLite.
+- **Review UI tests** in a real browser (Playwright).
+- **Opt-in live checks** (`npm run test:live`) against the real APIs, using few requests.
+- Extension: capture logic is kept thin; message handling and clip scheduling are unit-tested.
+  Real capture is checked by hand in Chrome.
+
+## 12. Open questions (to settle against real data)
+
+1. Does AudD's `timecode` refer to the start of the clip or to the matched fragment, and how
+   precise is it? This sets `startToleranceSec`.
+2. Is 44.1 kHz mono the best clip format for AudD, or does 16 kHz work as well (smaller)?
+3. Typical Twitch viewer latency, to calibrate `streamLatencySec` and `vodOffsetSec` against
+   real VOD links.
+4. Twitch `muted_segments` offsets: seconds from VOD start? To be confirmed on a real muted
+   VOD.
+5. Last.fm's exact limit on old scrobble timestamps.
+
+## 13. Future: installing providers from inside the app
+
+Not in this version. It would let the settings page find, download and install provider
+packages, or load provider code from a URL. Risks to solve first:
+- **Arbitrary code execution.** A provider runs with the app's full permissions (files,
+  network, stored secrets including the Last.fm session), so a malicious or compromised package
+  gets all of it.
+- **Supply-chain attacks.** Typosquatted names, hijacked maintainer accounts, and malicious
+  updates to a package that was trustworthy when first installed.
+- **Install-time scripts** run code before anything is loaded.
+- **Silent updates** change trusted code without review.
+Mitigations that would be needed: an allow-list or signed index of providers; pinned versions
+with integrity hashes; installs with scripts disabled; an explicit review/consent step per
+install and update; and running providers out-of-process (a worker or child process with
+Node's permission model, or a separate service) so they can't reach the core's secrets.
