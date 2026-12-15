@@ -2,7 +2,7 @@
   "name": "@stream-scrobbler/provider-audd",
   "version": "1.0.0",
   "description": "Song recognition through AudD's standard recognition API (paid per request after the free trial).",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {

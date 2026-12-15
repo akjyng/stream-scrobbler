@@ -2,6 +2,7 @@
   "name": "stream-scrobbler",
   "version": "0.0.1",
   "description": "Identify songs on livestreams through pluggable recognition providers, review them, and scrobble to Last.fm.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {

@@ -44,3 +44,6 @@ CLAUDE.md
 # Provider packages developed locally, each in its own repository (installable from the
 # Providers page by listing the folder under "available" in data/providers.json).
 local-providers/
+
+# Third-party agent skill kept locally (its text belongs to its publisher)
+.claude/skills/audd/
