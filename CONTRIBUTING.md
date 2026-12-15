@@ -71,7 +71,8 @@ Requirements for a provider to be accepted:
    what it costs, how to get credentials, and any terms-of-use or breakage risks.
 4. **No surprises:** no install scripts, no network calls outside `recognise`, no reading of
    files or environment variables beyond its declared settings.
-5. **Licence:** compatible with this project's.
+5. **Licence:** a built-in provider is contributed under this project's MIT licence. An
+   installable provider keeps its own licence (it is a separate package the app only loads).
 
 ### Built in, or installable?
 

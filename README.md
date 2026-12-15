@@ -178,3 +178,7 @@ npm run build        # compile src/ to dist/
 - `SPEC.md` — product specification (features, architecture, domain rules)
 - `docs/decisions/` — design decisions and their rationale
 - `CONTRIBUTING.md` — development workflow, and how to write or suggest a provider
+
+## Licence
+MIT — see [LICENSE](LICENSE). Installable providers are separate packages with their own
+licences.

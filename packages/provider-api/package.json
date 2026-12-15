@@ -2,7 +2,7 @@
   "name": "@stream-scrobbler/provider-api",
   "version": "1.0.0",
   "description": "The contract between Stream Scrobbler and recognition provider plugins: types and the API version.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
