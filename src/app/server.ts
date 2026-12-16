@@ -10,10 +10,13 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
+import type { UpdateStatus } from "./update-check.js";
 import type { StreamState } from "./twitch/streams.js";
 import { COVER_DOMAINS, type PlayCovers } from "./metadata/artwork.js";
-import type { LastfmService } from "./lastfm/service.js";
+import { LASTFM_NOT_SET_UP, type LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
+import { createBackup, readBackup, toCsv } from "./backup.js";
+import { KEY_SERVICES, type KeyPair, type KeyService, type KeyStatus, type KeyUpdate } from "./service-keys.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
 
@@ -30,15 +33,25 @@ export interface ServerDeps {
   readonly startup?: StartupControl;
   /** Whether a channel is live; absent when Twitch isn't configured. */
   readonly streams?: { current(channel: string): Promise<StreamState> };
-  /** VOD lookups; absent when Twitch isn't configured. */
-  readonly vods?: { recheck(streamId: string): Promise<unknown> };
+  /** VOD lookups; undefined while Twitch isn't set up. Read on each use. */
+  readonly vods?: { recheck(streamId: string): Promise<unknown> } | undefined;
   /** Folder with the built review page (index.html, app.js, …). */
   readonly uiDir?: string;
   readonly lastfm?: LastfmService;
   /** Album covers for the review page. */
   readonly artwork?: Pick<PlayCovers, "get">;
+  /** The app's own API keys. */
+  readonly keys?: KeyStore;
+  /** Whether a newer version has been released. */
+  readonly updates?: { status(): UpdateStatus };
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
+}
+
+export interface KeyStore {
+  status(service: KeyService): KeyStatus;
+  save(service: KeyService, keys: KeyPair): Promise<KeyUpdate>;
+  clear(service: KeyService): KeyUpdate;
 }
 
 export interface StartupControl {
@@ -59,6 +72,9 @@ export interface ProviderCatalogue {
   install(packageName: string): Promise<{ ok: true; id?: string; note?: string } | { ok: false; error: string }>;
 }
 
+const keyParam = z.enum(KEY_SERVICES);
+const keyText = z.string().trim().regex(/^[A-Za-z0-9]{1,200}$/, "must be letters and digits only");
+const keysBody = z.strictObject({ id: keyText, secret: keyText });
 const startupBody = z.strictObject({ enabled: z.boolean() });
 const installBody = z.strictObject({ package: z.string().min(1).max(214) });
 
@@ -92,6 +108,7 @@ function hostName(host: string | undefined): string {
 }
 
 const MAX_CLIP_BYTES = 16 * 1024 * 1024;
+const MAX_BACKUP_BYTES = 256 * 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = 24 * 3_600_000;
 const channelLogin = z.string().regex(/^[A-Za-z0-9_]{1,50}$/, "must be a channel login (letters, digits, underscore)");
 
@@ -109,6 +126,7 @@ const captureConfigQuery = z.object({ channel: channelLogin.optional() });
 const playsQuery = z.object({
   filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed", "deleted"]).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
+  q: z.string().max(200).optional(),
 });
 
 const activeBody = z.object({ id: z.string().min(1).nullable() });
@@ -122,6 +140,7 @@ const playPatchBody = z.strictObject({
   vodOffsetAdjustSec: z.number().min(-3600).max(3600).optional(),
   revert: z.array(z.enum(EDITABLE_FIELDS as [EditableField, ...EditableField[]])).optional(),
 });
+const bulkBody = z.strictObject({ ids: z.array(z.string().min(1).max(100)).min(1).max(1000) });
 const settingsBody = z.record(z.string(), z.unknown());
 
 function digest(s: string): Buffer {
@@ -173,10 +192,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get("/api/health", () => ({ ok: true, version: deps.version }));
 
   const lastfm = deps.lastfm;
-  const notConfigured = "Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env and restart.";
   app.get("/api/lastfm", () => lastfm?.status() ?? { configured: false, connected: false, user: null, needsReconnect: false, blockedUntil: null, lastRun: null });
   app.post("/api/lastfm/connect", (req, reply) => {
-    if (!lastfm?.status().configured) return reply.code(409).send({ error: notConfigured });
+    if (!lastfm?.status().configured) return reply.code(409).send({ error: LASTFM_NOT_SET_UP });
     // The Host header is already checked to be loopback; Last.fm sends the browser back there.
     return { url: lastfm.startAuth(`http://${req.headers.host ?? "127.0.0.1"}`) };
   });
@@ -185,7 +203,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { ok: true };
   });
   app.post("/api/lastfm/scrobble", async (_req, reply) => {
-    if (!lastfm) return reply.code(409).send({ error: notConfigured });
+    if (!lastfm) return reply.code(409).send({ error: LASTFM_NOT_SET_UP });
     return lastfm.scrobbleApproved();
   });
   // Last.fm redirects the browser here after sign-in: a top-level navigation, so no pairing
@@ -194,7 +212,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { state, token } = req.query;
     const page = (code: number, title: string, body: string) =>
       reply.code(code).type("text/html; charset=utf-8").header("cache-control", "no-store").header("referrer-policy", "no-referrer").send(messagePage(title, body));
-    if (!lastfm?.status().configured) return page(409, "Last.fm isn't configured", notConfigured);
+    if (!lastfm?.status().configured) return page(409, "Last.fm isn't configured", LASTFM_NOT_SET_UP);
     if (typeof state !== "string" || typeof token !== "string" || state === "" || token === "") {
       return page(400, "Last.fm sign-in failed", "The link is missing its parameters. Start again from Settings.");
     }
@@ -287,10 +305,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       {
         ...(q.data.filter !== undefined && { filter: q.data.filter }),
         ...(q.data.limit !== undefined && { limit: q.data.limit }),
+        ...(q.data.q !== undefined && { search: q.data.q }),
       },
       settings,
     );
-    return plays.map((p) => ({ ...p, artworkUrl: settings.showArtwork ? (deps.artwork?.get(p) ?? null) : null }));
+    const duplicates = repo.listDuplicates();
+    return plays.map((p) => ({ ...p, duplicate: duplicates.get(p.id) ?? null, artworkUrl: settings.showArtwork ? (deps.artwork?.get(p) ?? null) : null }));
   });
 
   app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {
@@ -326,14 +346,42 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     });
   }
 
+  app.get("/api/backup", () => createBackup(repo.exportPlays(), now()));
+  app.get("/api/export.csv", (_req, reply) =>
+    reply.type("text/csv; charset=utf-8").send(toCsv(repo.listPlays({ limit: Number.MAX_SAFE_INTEGER }, loadAppSettings(repo)))),
+  );
+  app.post("/api/backup/restore", { bodyLimit: MAX_BACKUP_BYTES }, (req, reply) => {
+    const backup = readBackup(req.body);
+    return backup.ok ? repo.importPlays(backup.songs) : badRequest(reply, backup.error);
+  });
+
+  // Many at once: only songs that need no second look, checked again here as the page may be behind.
+  app.post("/api/plays/approve", (req, reply) => {
+    const b = bulkBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    const duplicates = repo.listDuplicates();
+    const ready = (id: string) => {
+      const p = repo.getPlay(id);
+      return p !== undefined && !p.deleted && p.confirmed && p.eligibility.eligible && !duplicates.has(id);
+    };
+    return { changed: b.data.ids.filter((id) => ready(id) && repo.setReviewStatus(id, "approved", ["pending"]) === "ok") };
+  });
+  app.post("/api/plays/unapprove", (req, reply) => {
+    const b = bulkBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    return { changed: b.data.ids.filter((id) => repo.setReviewStatus(id, "pending", ["approved"]) === "ok") };
+  });
+
   app.post<{ Params: { id: string } }>("/api/plays/:id/vod/recheck", async (req, reply) => {
     const play = repo.getPlay(req.params.id);
     if (!play) return reply.code(404).send({ error: "no such play" });
     if (play.streamId === null) return reply.code(409).send({ error: "this play has no Twitch stream, so there is no VOD to look for" });
-    if (!deps.vods) return reply.code(409).send({ error: "Twitch is not configured (TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET)" });
+    if (!deps.vods) return reply.code(409).send({ error: "Twitch isn't set up: add its keys under Settings" });
     await deps.vods.recheck(play.streamId);
     return repo.getPlay(req.params.id, loadAppSettings(repo));
   });
+
+  app.get("/api/update", () => deps.updates?.status() ?? { current: deps.version, latest: null, url: "" });
 
   app.get("/api/settings", () => loadAppSettings(repo));
 
@@ -353,6 +401,24 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (!deps.startup) return reply.code(409).send({ error: "only the desktop app can start with the computer" });
     deps.startup.setEnabled(b.data.enabled);
     return startupState(); // what the system says now, which may differ from what was asked
+  });
+
+  // Whether each service has keys, never the keys themselves.
+  const keyStatus = () => Object.fromEntries(KEY_SERVICES.map((s) => [s, deps.keys?.status(s) ?? { source: "unset" }]));
+  app.get("/api/keys", keyStatus);
+  app.put<{ Params: { service: string } }>("/api/keys/:service", async (req, reply) => {
+    const service = keyParam.safeParse(req.params.service);
+    if (!service.success || !deps.keys) return reply.code(404).send({ error: "no such service" });
+    const b = keysBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    const r = await deps.keys.save(service.data, b.data);
+    return r.ok ? r : badRequest(reply, r.error);
+  });
+  app.delete<{ Params: { service: string } }>("/api/keys/:service", (req, reply) => {
+    const service = keyParam.safeParse(req.params.service);
+    if (!service.success || !deps.keys) return reply.code(404).send({ error: "no such service" });
+    const r = deps.keys.clear(service.data);
+    return r.ok ? r : badRequest(reply, r.error);
   });
 
   app.get("/api/providers", () => host.list());

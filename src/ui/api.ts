@@ -6,18 +6,23 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="scrobbler-toke
 
 export class ApiError extends Error {}
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const res = await fetch(path, {
     method,
     headers: { "x-scrobbler-token": token, ...(body !== undefined && { "content-type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
-  const data: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
+    const data: unknown = await res.json().catch(() => undefined);
     const msg = typeof data === "object" && data !== null && "error" in data ? String(data.error) : `HTTP ${String(res.status)}`;
     throw new ApiError(msg);
   }
-  return data as T;
+  return res;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
+  return (await res.json().catch(() => undefined)) as T;
 }
 
 export type VodInfo =
@@ -40,6 +45,8 @@ export interface Play {
   confirmed: boolean;
   closed: boolean;
   reviewStatus: "pending" | "approved" | "scrobbled" | "rejected" | "failed";
+  streamId: string | null;
+  streamStartedAt: number | null;
   streamElapsedSec: number | null;
   vodOffsetAdjustSec: number;
   vod: VodInfo | null;
@@ -50,6 +57,8 @@ export interface Play {
   reviewNote: string | null;
   scrobbledAt: number | null;
   artworkUrl?: string | null;
+  /** Another play of the same song close by. */
+  duplicate?: { id: string; estimatedStart: number; reviewStatus: Play["reviewStatus"] } | null;
 }
 
 export interface ScrobbleRun {
@@ -100,6 +109,9 @@ export interface ProviderInfo {
   usage?: { today: number; total: number };
 }
 
+export type KeyService = "lastfm" | "twitch";
+export type KeyStatuses = Record<KeyService, { source: "env" | "stored" | "unset" }>;
+
 export interface AvailableProvider {
   package: string;
   name?: string;
@@ -107,16 +119,24 @@ export interface AvailableProvider {
   installed: boolean;
 }
 
+/** Most plays shown at once. */
+export const LIST_LIMIT = 500;
+
 export type AppSettings = Record<string, number | boolean | Record<string, number>>;
 
 export const api = {
   status: () => call<Status>("GET", "/api/status"),
-  plays: (filter: string) => call<Play[]>("GET", `/api/plays${filter === "all" ? "" : `?filter=${filter}`}`),
+  plays: (filter: string, search: string) => {
+    const query = new URLSearchParams({ ...(filter !== "all" && { filter }), ...(search !== "" && { q: search }), limit: String(LIST_LIMIT) });
+    return call<Play[]>("GET", `/api/plays?${query.toString()}`);
+  },
   edit: (id: string, edit: PlayEdit) => call<Play>("PATCH", `/api/plays/${id}`, edit),
   remove: (id: string) => call<unknown>("DELETE", `/api/plays/${id}`),
   restore: (id: string) => call<Play>("POST", `/api/plays/${id}/restore`),
   approve: (id: string) => call<Play>("POST", `/api/plays/${id}/approve`),
   unapprove: (id: string) => call<Play>("POST", `/api/plays/${id}/unapprove`),
+  approveAll: (ids: string[]) => call<{ changed: string[] }>("POST", "/api/plays/approve", { ids }),
+  unapproveAll: (ids: string[]) => call<{ changed: string[] }>("POST", "/api/plays/unapprove", { ids }),
   recheckVod: (id: string) => call<Play>("POST", `/api/plays/${id}/vod/recheck`),
   providers: () => call<ProviderInfo[]>("GET", "/api/providers"),
   setActive: (id: string | null) => call<unknown>("PUT", "/api/providers/active", { id }),
@@ -128,6 +148,12 @@ export const api = {
   scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
   availableProviders: () => call<AvailableProvider[]>("GET", "/api/providers/available"),
   installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
+  exportSongs: async (kind: "backup" | "csv") => (await send("GET", kind === "csv" ? "/api/export.csv" : "/api/backup")).blob(),
+  restoreSongs: (backup: unknown) => call<{ added: number; skipped: number }>("POST", "/api/backup/restore", backup),
+  update: () => call<{ current: string; latest: string | null; url: string }>("GET", "/api/update"),
+  keys: () => call<KeyStatuses>("GET", "/api/keys"),
+  saveKeys: (service: KeyService, keys: { id: string; secret: string }) => call<{ note?: string }>("PUT", `/api/keys/${service}`, keys),
+  clearKeys: (service: KeyService) => call<{ note?: string }>("DELETE", `/api/keys/${service}`),
   startup: () => call<{ supported: boolean; enabled: boolean }>("GET", "/api/startup"),
   setStartup: (enabled: boolean) => call<{ supported: boolean; enabled: boolean }>("PUT", "/api/startup", { enabled }),
   settings: () => call<AppSettings>("GET", "/api/settings"),

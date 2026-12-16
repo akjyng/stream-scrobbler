@@ -342,7 +342,7 @@ is `<provider id>:<providerTrackId>` instead.
 
 **Play.** A play is one playback of one song. A new match observation joins an existing play
 when it has the same song key and `|impliedStart − play.estimatedStart| ≤ startToleranceSec`
-(default 10 s). Otherwise it starts a new play. So:
+(default 10 s). Otherwise, unless one of the cases below applies, it starts a new play. So:
 - repeated detections of the same playback collapse into one entry (dedup);
 - the same song played again later becomes a separate entry (its implied start differs).
 
@@ -351,8 +351,17 @@ song whose implied start is later by more than the tolerance still joins the pla
 shift is no longer than the time since the play's last match (so a pause can explain it) and
 that time is within `playGapSec`. The shift is added to the play's `pausedMs`. The play keeps
 its start time, later matches are compared after taking the pause out, and the expected end
-moves back by the pause. Played time doesn't count the pause. An *earlier* implied start (a
-skip back or a replay) is never treated as a pause.
+moves back by the pause. Played time doesn't count the pause.
+
+**Jumps.** Reloading the page or a change in the player's delay also moves the position, in either
+direction. Two starts closer than 90% of the song's length (or `playGapSec` if the length is
+unknown) can't be two playings, so the match joins the play, which keeps the **earliest** start:
+- up to 60 s, the jump is recorded in `pausedMs`, so matches at either position fit;
+- a larger jump joins only a confirmed play, and leaves its start and position alone, as the match
+  was probably placed in the wrong part of the song.
+
+A match that joins through a jump never confirms the play: that takes matches that agree. A song on
+repeat starts at least its own length later, so it still becomes a new play.
 
 A detected pause isn't always real: when a song repeats a section, the provider may place a
 clip in either copy, so matches alternate between two implied starts. A match therefore joins
@@ -485,7 +494,7 @@ is not.
 - Errors: invalid session or token (4, 9, 14, 15, 17) → disconnect and prompt to reconnect;
   operation failed, offline, temporarily unavailable (8, 11, 16), rate limit (29), HTTP 5xx or
   network errors → keep entries approved and back off 1, 2, 4 … 60 minutes; invalid API key,
-  signature or suspended key (10, 13, 26) → stop and point at `.env`; anything else refuses the
+  signature or suspended key (10, 13, 26) → stop and point at the keys; anything else refuses the
   request: a batch is retried one entry at a time, and the entry that still fails is marked
   *failed* with the message.
 - An entry is never sent twice. It leaves *approved* as soon as Last.fm answers for it. If the
@@ -537,6 +546,10 @@ tab:
   *approved*, *scrobbled*, *failed*, *deleted*, *all*. *Unconfirmed* and *pending review* hold
   only plays still awaiting review; approving an unconfirmed play (the reviewer vouches for
   it) moves it to *approved*.
+- **Search** over the shown artist, title, album and channel: every word must appear, ignoring case
+  and accents. It runs in the database, so it also finds plays beyond the 500 listed.
+- **Grouped** by broadcast, in order of each group's newest play. Plays without a known stream are
+  grouped by channel and local day. Can be turned off.
 - Each row: artist, title, album, duration, estimated start (local time, with UTC on hover),
   stream elapsed time, channel, VOD link (with the muted note), confirmations count,
   eligibility status and reason.
@@ -546,8 +559,14 @@ tab:
     The list shows the edited values (and marks them); the detected values stay available
     and each edit can be undone. Eligibility, stream elapsed time and the VOD link use the
     edited start time and duration.
+  - "Approve all" approves the listed plays that are confirmed, eligible and not possible duplicates;
+    the server checks each again. It can be undone for plays not scrobbled yet.
+  - A play is marked as a possible duplicate when another play with the same normalised artist and
+    title (edits included) starts within 15 minutes. Deleted, rejected and unconfirmed plays don't
+    count as the other one. It is only a hint: both can still be approved one by one.
   - Delete is soft: the play moves to *deleted* and can be restored.
-- **Settings:** thresholds and intervals (§4, §5, §7), Last.fm connect/disconnect.
+- **Settings:** thresholds and intervals (§4, §5, §7), Last.fm and Twitch keys, Last.fm
+  connect/disconnect.
 - **Providers:**
   - lists every provider in `providers.json` with name, version, API version, official or
     unofficial, load status (or the reason it failed), capabilities, and usage today/total;
@@ -558,12 +577,26 @@ tab:
   - secrets show as "set" or "not set" and can only be replaced, never read back;
   - a "test" button that sends one short silent clip, to check the provider is reachable and
     configured (one request, labelled as such).
+- **Backup and export** (record 0030):
+  - a JSON backup of all plays, deleted ones included, with edits, review state, stream and VOD.
+    It never contains keys, sessions, tokens or settings;
+  - restoring checks the whole file first, then adds plays whose id isn't there yet. Existing plays
+    are left alone, approved ones return to review, and open ones are closed;
+  - a CSV of all plays as shown, without deleted ones. Cells that a spreadsheet would run as a
+    formula are prefixed with an apostrophe.
+- **New versions:** once a day the app asks GitHub for the latest release, and the page and the tray
+  menu say if it is newer. Pre-releases are ignored, a version can be skipped, and the check can be
+  turned off. The app never downloads or installs anything, and the link is fixed, not taken from
+  the answer.
 - Live updates while capture runs (polling the local API is enough).
 
 ## 9. Security and privacy
 
-- Core secrets (Twitch client id/secret, Last.fm API key/secret) live only in the local app's
-  `.env`; the extension has none.
+- Core secrets (Twitch client id/secret, Last.fm API key/secret) are entered on the settings page
+  and stored in the SQLite file, or given as environment variables (`.env`), which take
+  precedence. The app checks them with the service before saving and refuses ones it rejects.
+  The API only says where each pair comes from, never the keys. The extension has none.
+  Changing the Last.fm API key disconnects the account, as a session belongs to its key.
 - Provider settings, secrets included, are entered in the settings page and stored in the
   SQLite file. Alternatively, they can be given as environment variables
   `SCROBBLER_PROVIDER_<ID>_<KEY>`, which take precedence. Stored secrets are never returned by
@@ -585,7 +618,7 @@ tab:
 
 ## 10. Configuration
 
-`.env` (core secrets and port); `data/providers.json` (which providers to load, §3.4); and
+`.env` (port, and optionally the core secrets, §9); `data/providers.json` (which providers to load, §3.4); and
 settings in SQLite (editable in the UI, including per-provider settings):
 
 | Setting | Default |
@@ -599,6 +632,8 @@ settings in SQLite (editable in the UI, including per-provider settings):
 | `streamRefreshSec` | 120 |
 | `streamLatencySec` | 5 |
 | `vodOffsetSec` | −10 |
+| `groupByStream` | on |
+| `checkForUpdates` | on |
 
 ## 11. Testing
 

@@ -14,7 +14,8 @@ plays. It also needs an obvious place to open the songs waiting to be scrobbled.
 
 ## Decision
 Option 1. The main process calls `createApp` directly, and the window shows the same local
-review page. Closing the window hides it. API keys stay in a `.env` file in the data folder.
+review page. Closing the window hides it. API keys stay in a `.env` file in the data folder (since [0029](0029-api-keys-in-settings.md),
+they can be entered in the app).
 
 ## Consequences
 - The server, database, review page and extension protocol are unchanged; `npm start` still works.

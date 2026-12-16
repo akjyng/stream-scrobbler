@@ -4,6 +4,7 @@
  * (needs `npx playwright install chromium` once).
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -16,6 +17,7 @@ import { buildServer } from "../../src/app/server.js";
 import { originChecker } from "../../src/app/config.js";
 import { LastfmService, type LastfmApi } from "../../src/app/lastfm/service.js";
 import type { ScrobbleItem } from "../../src/core/lastfm.js";
+import { ServiceKeys } from "../../src/app/service-keys.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
 import { DEFAULT_PLAY_SETTINGS, type Play } from "../../src/core/plays.js";
 
@@ -40,6 +42,7 @@ let repo: Repository;
 let host: ProviderHost;
 let baseUrl: string;
 let close: (() => Promise<void>) | undefined;
+let latestVersion: string | null = null;
 let scrobbled: ScrobbleItem[] = [];
 const fakeLastfm: LastfmApi = {
   authUrl: (cb) => `https://www.last.fm/api/auth/?api_key=K&cb=${encodeURIComponent(cb)}`,
@@ -94,7 +97,8 @@ beforeEach(async () => {
       return Promise.resolve({ ok: true as const, id: "extra" });
     },
   };
-  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
+  const keys = new ServiceKeys({ env: {}, repo, onChange: () => undefined, check: (_s, k) => Promise.resolve(k.id === "wrong" ? "refused" : "ok") });
+  const app = await buildServer({ repo, keys, updates: { status: () => ({ current: "0.2.0", latest: latestVersion, url: "https://example.com/release" }) }, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -140,9 +144,16 @@ describe("review page: plays", () => {
   it("shows the cover, or a placeholder, and hides covers, channel and note on request", async () => {
     await expect.poll(() => row("Song a").locator("img.cover, .cover.none").count()).toBe(1);
     await expect.poll(() => row("Song b").locator(".cover.none").count()).toBe(1);
-    expect(await row("Song a").textContent()).toContain("chan");
+    const group = ui().getByRole("heading", { name: /^chan · .*live from/ });
+    expect(await group.count()).toBe(1); // the channel is in the heading
+    expect(await row("Song a").locator(".channel").count()).toBe(0);
     expect(await row("Song a").textContent()).toContain("music may be silent");
 
+    await ui().getByRole("button", { name: "Settings" }).click();
+    await ui().getByRole("checkbox", { name: /Group by stream/ }).uncheck();
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await expect.poll(() => row("Song a").locator(".channel").textContent()).toContain("chan");
+    expect(await group.count()).toBe(0);
     await ui().getByRole("button", { name: "Settings" }).click();
     for (const name of [/Album covers/, /Twitch channel/, /Music may be silent/]) await ui().getByRole("checkbox", { name }).uncheck();
     await expect.poll(() => loadAppSettings(repo)).toMatchObject({ showArtwork: false, showChannel: false, showVodNote: false });
@@ -164,6 +175,57 @@ describe("review page: plays", () => {
     await ui().getByRole("button", { name: "Approved" }).click();
     await expect.poll(() => ui().getByText(/sent automatically/).count()).toBe(1);
     expect(await ui().getByRole("button", { name: "Scrobble now" }).count()).toBe(1);
+  });
+
+  it("saves API keys, refusing wrong ones, and never shows them again", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const form = ui().getByRole("form", { name: "Twitch keys" });
+    await form.getByLabel("Client ID").fill("wrong");
+    await form.getByLabel("Client secret").fill("topsecret");
+    await form.getByRole("button", { name: "Save Twitch keys" }).click();
+    await expect.poll(() => ui().getByRole("alert").textContent()).toContain("doesn't accept these keys");
+    await form.getByLabel("Client ID").fill("right");
+    await form.getByRole("button", { name: "Save Twitch keys" }).click();
+    await expect.poll(() => ui().getByRole("button", { name: "Change Twitch keys" }).count()).toBe(1);
+    expect(repo.getKv("keys.twitch")).toContain("topsecret");
+    expect(await ui().content()).not.toContain("topsecret");
+    await ui().getByRole("button", { name: "Remove Twitch keys" }).click();
+    await expect.poll(() => form.count()).toBe(1);
+    expect(repo.getKv("keys.twitch")).toBe("");
+  });
+
+  it("downloads a backup and restores it", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const save = async (name: string) => {
+      const [file] = await Promise.all([ui().waitForEvent("download"), ui().getByRole("button", { name }).click()]);
+      return { name: file.suggestedFilename(), path: await file.path() };
+    };
+    expect((await save("Export CSV")).name).toMatch(/^livestream-scrobbler-\d{4}-\d\d-\d\d\.csv$/);
+    const backup = await save("Download backup");
+    expect(backup.name).toMatch(/\.json$/);
+    const text = readFileSync(backup.path, "utf8").replace('"id":"a"', '"id":"lost"');
+    const restore = ui().getByLabel("Restore a backup");
+    await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from(text) });
+    await expect.poll(() => ui().getByText("1 song restored, 2 already here.").count()).toBe(1);
+    expect(repo.getPlay("lost")?.title).toBe("Song a");
+    await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from("nonsense") });
+    await expect.poll(() => ui().getByRole("alert").textContent()).toContain("isn't a Livestream Scrobbler backup");
+  });
+
+  it("says when there is a new version, until that one is skipped", async () => {
+    const notice = ui().getByText(/Version .* is available/);
+    expect(await notice.count()).toBe(0);
+    latestVersion = "0.3.0";
+    await ui().reload();
+    await expect.poll(() => notice.textContent()).toContain("Version 0.3.0 is available (you have 0.2.0)");
+    await ui().getByRole("button", { name: "skip this version" }).click();
+    await ui().reload();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(await notice.count()).toBe(0);
+    latestVersion = "0.4.0";
+    await ui().reload();
+    await expect.poll(() => notice.count()).toBe(1);
+    latestVersion = null;
   });
 
   it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {
@@ -192,6 +254,42 @@ describe("review page: plays", () => {
     await ui().getByRole("button", { name: "Approved", exact: true }).click();
     await row("Song a").getByRole("button", { name: "Unapprove" }).click();
     await expect.poll(() => repo.getPlay("a")?.reviewStatus).toBe("pending");
+  });
+
+  it("approves all songs that can be scrobbled at once, and undoes it", async () => {
+    repo.upsertPlay(play("short", { heardFrom: NOW - 60_000, heardUntil: NOW - 50_000, estimatedStart: NOW - 60_000 }), { channel: "chan" });
+    const button = ui().getByRole("button", { name: /^Approve all/ });
+    await expect.poll(() => row("Song short").count(), { timeout: 8000 }).toBe(1);
+    const ready = repo.listPlays({ filter: "pending" }).filter((p) => p.eligibility.eligible).map((p) => p.id);
+    expect(await button.textContent()).toBe(`Approve all (${String(ready.length)})`);
+    await button.click();
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    expect(await row("Song short").count()).toBe(1);
+    expect(repo.listApprovedPlays().map((p) => p.id).sort()).toEqual(ready.sort());
+    await ui().getByRole("button", { name: "undo" }).click();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(repo.listApprovedPlays()).toEqual([]);
+  });
+
+  it("warns about a possible duplicate until one of them is deleted", async () => {
+    repo.upsertPlay(play("a2", { track: { artist: "Daft Punk", title: "Song a (Remastered)", durationSec: 200 }, estimatedStart: NOW - 4 * 60_000 }), { channel: "chan" });
+    const twin = row("Song a (Remastered)");
+    await expect.poll(() => twin.count(), { timeout: 8000 }).toBe(1);
+    expect(await twin.textContent()).toContain("Possible duplicate");
+    await twin.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => ui().getByText(/^Possible duplicate:/).count()).toBe(0);
+  });
+
+  it("searches the list", async () => {
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    const box = ui().getByRole("searchbox", { name: "Search songs" });
+    await box.fill("song B");
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    expect(await row("Song b").count()).toBe(1);
+    await box.fill("nothing like this");
+    await expect.poll(() => ui().getByText(/No songs match/).count()).toBe(1);
+    await box.fill("");
+    await expect.poll(() => row("Song a").count()).toBe(1);
   });
 
   it("opens on the list named in the address", async () => {

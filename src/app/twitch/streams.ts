@@ -16,14 +16,21 @@ export class StreamTracker {
   private readonly now: () => number;
 
   constructor(
-    private readonly helix: Pick<HelixClient, "getStream"> | undefined,
+    /** The current client; undefined while Twitch isn't set up. */
+    private readonly helix: () => Pick<HelixClient, "getStream"> | undefined,
     private readonly options: { readonly refreshSec: () => number; readonly now?: () => number },
   ) {
     this.now = options.now ?? Date.now;
   }
 
+  /** Forget what is known, after the Twitch keys changed. */
+  reset(): void {
+    this.cache.clear();
+  }
+
   async current(channel: string): Promise<StreamState> {
-    if (!this.helix) return { status: "unknown", reason: "Twitch is not configured (TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET)" };
+    const helix = this.helix();
+    if (!helix) return { status: "unknown", reason: "Twitch isn't set up: add its keys under Settings" };
     const key = channel.toLowerCase();
     const now = this.now();
     const cached = this.cache.get(key);
@@ -31,7 +38,7 @@ export class StreamTracker {
 
     let state: StreamState;
     try {
-      const stream = await this.helix.getStream(key);
+      const stream = await helix.getStream(key);
       state = stream ? { status: "live", stream } : { status: "offline" };
     } catch (e) {
       // Keep using a stream we knew was live: a short Twitch outage doesn't end it.

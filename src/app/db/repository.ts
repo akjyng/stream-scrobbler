@@ -1,6 +1,7 @@
 /** All SQL lives here. Callers work with domain types; rows never leak out. */
 import type { DatabaseSync } from "node:sqlite";
 import type { RecognisedTrack, RecognitionResult, SettingValue } from "@stream-scrobbler/provider-api";
+import { findDuplicates, type DuplicateCandidate } from "../../core/duplicates.js";
 import { playedSec, type Play, type PlayState } from "../../core/plays.js";
 import { scrobbleEligibility, type Eligibility } from "../../core/eligibility.js";
 import { timestampProblem } from "../../core/lastfm.js";
@@ -82,6 +83,27 @@ export interface PlayRecord {
   readonly scrobbledAt: number | null;
 }
 
+/** Another play of the same song, close enough that it may be the same one. */
+export interface DuplicateInfo {
+  readonly id: string;
+  readonly estimatedStart: number;
+  readonly reviewStatus: ReviewStatus;
+}
+
+/** Everything about a play that a backup keeps. */
+export interface SavedPlay {
+  readonly play: Play;
+  readonly channel: string | null;
+  readonly stream: { readonly id: string; readonly userId: string; readonly startedAt: number } | null;
+  readonly videoId: string | null;
+  readonly edits: PlayEdits | null;
+  readonly vodOffsetAdjustSec: number;
+  readonly reviewStatus: ReviewStatus;
+  readonly reviewNote: string | null;
+  readonly scrobbledAt: number | null;
+  readonly deletedAt: number | null;
+}
+
 export type VodInfo =
   | { readonly status: "found"; readonly videoId: string; readonly timestampSec: number; readonly url: string; readonly note: string }
   | { readonly status: "pending" | "none" };
@@ -145,6 +167,17 @@ interface PlayRow {
   scrobbled_at: number | null;
 }
 
+/** Text as it is searched: without case or accents. */
+function foldText(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** What a search looks through: the values shown, so edits count instead of what was detected. */
+const SEARCHED = `fold(
+  COALESCE(json_extract(p.edits_json, '$.artist'), p.artist) || ' ' ||
+  COALESCE(json_extract(p.edits_json, '$.title'), p.title) || ' ' ||
+  COALESCE(json_extract(p.edits_json, '$.album'), p.album, '') || ' ' || COALESCE(p.channel, ''))`;
+
 const PLAY_COLUMNS = `p.id, p.provider_id, p.channel, p.engine_json, p.review_status, p.stream_id, p.twitch_user_id,
   p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status, p.edits_json, p.deleted_at,
   p.review_note, p.scrobbled_at
@@ -155,6 +188,7 @@ export class Repository {
   readonly usageStore: UsageStore;
 
   constructor(private readonly db: DatabaseSync, private readonly now: () => number = Date.now) {
+    db.function("fold", { deterministic: true }, (text) => foldText(typeof text === "string" ? text : ""));
     this.providerSettings = {
       get: (id) => {
         const row = db.prepare("SELECT settings_json FROM provider_settings WHERE provider_id = ?").get(id) as
@@ -284,7 +318,7 @@ export class Repository {
       );
   }
 
-  listPlays(options: { readonly filter?: PlayFilter; readonly limit?: number }, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
+  listPlays(options: { readonly filter?: PlayFilter; readonly limit?: number; readonly search?: string }, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
     const f = options.filter;
     const where =
       f === undefined
@@ -297,10 +331,86 @@ export class Repository {
               ? "WHERE p.deleted_at IS NULL AND p.confirmed = 1 AND p.review_status = 'pending'"
               : "WHERE p.deleted_at IS NULL AND p.review_status = ?";
     const params = f !== undefined && f !== "deleted" && f !== "unconfirmed" && f !== "pending" ? [f] : [];
+    // Every word must appear somewhere.
+    const words = foldText(options.search ?? "").split(/\s+/).filter((w) => w !== "");
+    const matches = words.map(() => ` AND instr(${SEARCHED}, ?) > 0`).join("");
     const rows = this.db
-      .prepare(`SELECT ${PLAY_COLUMNS} ${where} ORDER BY p.estimated_start DESC LIMIT ?`)
-      .all(...params, options.limit ?? 500) as unknown as PlayRow[];
+      .prepare(`SELECT ${PLAY_COLUMNS} ${where}${matches} ORDER BY p.estimated_start DESC LIMIT ?`)
+      .all(...params, ...words, options.limit ?? 500) as unknown as PlayRow[];
     return rows.map((r) => toRecord(r, timing, this.now()));
+  }
+
+  /** All plays, deleted ones included, oldest first. */
+  exportPlays(): SavedPlay[] {
+    const rows = this.db.prepare(`SELECT ${PLAY_COLUMNS} ORDER BY p.estimated_start`).all() as unknown as PlayRow[];
+    return rows.map((r) => ({
+      play: JSON.parse(r.engine_json) as Play,
+      channel: r.channel,
+      stream:
+        r.stream_id !== null && r.twitch_user_id !== null && r.stream_started_at !== null
+          ? { id: r.stream_id, userId: r.twitch_user_id, startedAt: r.stream_started_at }
+          : null,
+      videoId: r.vod_status === "found" ? r.video_id : null,
+      edits: r.edits_json === null ? null : (JSON.parse(r.edits_json) as PlayEdits),
+      vodOffsetAdjustSec: r.vod_offset_adjust_sec,
+      reviewStatus: r.review_status,
+      reviewNote: r.review_note,
+      scrobbledAt: r.scrobbled_at,
+      deletedAt: r.deleted_at,
+    }));
+  }
+
+  /** Add plays that aren't here yet, all or none. Existing plays are never changed. */
+  importPlays(saved: readonly SavedPlay[]): { added: number; skipped: number } {
+    const exists = this.db.prepare("SELECT 1 FROM plays WHERE id = ?");
+    const review = this.db.prepare(
+      `UPDATE plays SET edits_json = ?, vod_offset_adjust_sec = ?, review_status = ?, review_note = ?, scrobbled_at = ?, deleted_at = ? WHERE id = ?`,
+    );
+    let added = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (const s of saved) {
+        if (exists.get(s.play.id) !== undefined) continue;
+        this.upsertPlay(s.play, {
+          ...(s.channel !== null && { channel: s.channel }),
+          ...(s.stream && { stream: { ...s.stream, login: s.channel ?? "" } }),
+        });
+        const edits = s.edits && Object.keys(s.edits).length > 0 ? JSON.stringify(s.edits) : null;
+        review.run(edits, s.vodOffsetAdjustSec, s.reviewStatus, s.reviewNote, s.scrobbledAt, s.deletedAt, s.play.id);
+        if (s.stream && !this.getVod(s.stream.id)) {
+          const vod = { streamId: s.stream.id, userId: s.stream.userId, attempts: 1, checkedAt: this.now() };
+          this.setVod(s.videoId === null ? { ...vod, status: "none" } : { ...vod, status: "found", videoId: s.videoId });
+        }
+        added++;
+      }
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return { added, skipped: saved.length - added };
+  }
+
+  /** Possible duplicates by play id. Deleted and rejected plays are left out. */
+  listDuplicates(): Map<string, DuplicateInfo> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, artist, title, estimated_start, edits_json, review_status, confirmed FROM plays
+         WHERE deleted_at IS NULL AND review_status != 'rejected'`,
+      )
+      .all() as unknown as { id: string; artist: string; title: string; estimated_start: number; edits_json: string | null; review_status: ReviewStatus; confirmed: number }[];
+    const candidates = rows.map((r): DuplicateCandidate & { status: ReviewStatus } => {
+      const edits = (r.edits_json === null ? {} : JSON.parse(r.edits_json)) as PlayEdits;
+      return {
+        id: r.id,
+        artist: edits.artist ?? r.artist,
+        title: edits.title ?? r.title,
+        start: edits.estimatedStart ?? r.estimated_start,
+        counts: r.confirmed === 1 || r.review_status !== "pending",
+        status: r.review_status,
+      };
+    });
+    return new Map([...findDuplicates(candidates)].map(([id, d]) => [id, { id: d.id, estimatedStart: d.start, reviewStatus: d.status }]));
   }
 
   /** Apply reviewer edits, and drop the edits named in `revert`. False if there is no such play. */

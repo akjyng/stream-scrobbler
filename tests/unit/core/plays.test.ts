@@ -73,11 +73,11 @@ describe("play engine: implied start, grouping and confirmation", () => {
     expect(openPlays(state)[0]?.estimatedStart).toBe(s(62));
   });
 
-  it("matches whose implied starts disagree beyond the tolerance, and no pause explains it, are separate plays", () => {
+  it("matches that disagree on the start, and no pause explains it, are one play but don't confirm it", () => {
     // implied 60 vs 85: 25 s later, but only 10 s passed between the clips
     const { state } = run([matchAt(100, songA, 40), matchAt(110, songA, 25)]);
-    expect(openPlays(state)).toHaveLength(2);
-    expect(openPlays(state).every((p) => !p.confirmed)).toBe(true);
+    expect(openPlays(state)).toHaveLength(1);
+    expect(openPlays(state)[0]).toMatchObject({ confirmed: false, estimatedStart: s(60) });
   });
 
   it("the same song played again later is a new play", () => {
@@ -231,17 +231,6 @@ describe("play engine: pauses within a song", () => {
     expect(state.open[0]?.estimatedStart).toBe(s(77));
   });
 
-  it("a shift larger than the time since the last match can't be a pause: new play", () => {
-    // last match at 164 s; at 184 s the song is at 40 s (start 144 s): 61 s later in only 20 s.
-    const { state } = run([matchAt(100, songA, 17), matchAt(132, songA, 49), matchAt(164, songA, 81), matchAt(184, songA, 40)]);
-    expect(state.open.filter((p) => p.track.title === "Song A")).toHaveLength(2);
-  });
-
-  it("an earlier implied start (a skip back or replay) is not treated as a pause", () => {
-    const { state } = run([matchAt(100, songA, 17), matchAt(132, songA, 49), matchAt(164, songA, 140)]);
-    expect(state.open).toHaveLength(2);
-  });
-
   it("the pause extends when the play is expected to end", () => {
     // duration 200 s, start 83 s, paused 20 s: ends at 303 s (+10 s tolerance) instead of 283 s.
     const { state } = run([...paused(), matchAt(290, songA, 187)]);
@@ -264,3 +253,51 @@ describe("play engine: pauses within a song", () => {
   });
 });
 
+describe("play engine: one play per playing of a song", () => {
+  const heard = [matchAt(100, songA, 17), matchAt(132, songA, 49)]; // starts at 83 s
+
+  it("a reload that skips ahead stays one play, with the earliest start", () => {
+    // Real case: the position jumps 14 s ahead while reloading.
+    const { state, events } = run([...heard, matchAt(190, songA, 121), matchAt(220, songA, 151)]);
+    expect(events.filter((e) => e.type === "opened")).toHaveLength(1);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]).toMatchObject({ confirmed: true, estimatedStart: s(69), pausedMs: 14_000 });
+    expect(state.open[0]?.observationIds).toHaveLength(4);
+  });
+
+  it("a reload that goes back keeps the earliest start", () => {
+    const { state } = run([...heard, matchAt(142, songA, 34)]); // 25 s later in only 10 s
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]?.estimatedStart).toBe(s(83));
+  });
+
+  it("several reloads still give one play", () => {
+    const { state } = run([...heard, matchAt(150, songA, 81), matchAt(165, songA, 70), matchAt(180, songA, 125), matchAt(190, songA, 107)]);
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]?.estimatedStart).toBe(s(55));
+  });
+
+  it("a match far from the others joins a confirmed play without moving it", () => {
+    const { state } = run([...heard, matchAt(164, songA, 180), matchAt(196, songA, 113)]); // implies 67 s before the start
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]).toMatchObject({ estimatedStart: s(83) });
+    expect(state.open[0]?.pausedMs ?? 0).toBe(0);
+  });
+
+  it("an unconfirmed match far off doesn't hold back the right ones", () => {
+    const { state } = run([matchAt(100, songA, 170), matchAt(132, songA, 49), matchAt(164, songA, 81)]);
+    expect(state.open.find((p) => p.confirmed)).toMatchObject({ estimatedStart: s(83) });
+  });
+
+  it("rejoins a play that was closed while the page was reloading", () => {
+    const { state, events } = run([...heard, matchAt(240, songA, 171)]);
+    expect(types(events)).toContain("reopened:Song A");
+    expect(state.open).toHaveLength(1);
+    expect(state.recent).toHaveLength(0);
+  });
+
+  it("the song on repeat is a new play each time, even with a crossfade", () => {
+    const { events } = run([...heard, matchAt(290, songA, 15), matchAt(320, songA, 45)]); // starts 192 s later
+    expect(types(events).filter((t) => t.startsWith("confirmed"))).toHaveLength(2);
+  });
+});

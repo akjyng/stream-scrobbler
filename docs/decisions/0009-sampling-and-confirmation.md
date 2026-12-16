@@ -18,7 +18,8 @@ consistent.
 **Decision:** a play is confirmed when at least two match observations of the same song agree
 on the **implied start** (`capturedAt − timecode`) within a tolerance (default 10 s).
 Observations that agree are merged into one entry; the same song with a different implied
-start is a separate play.
+start is a separate play (since [0031](0031-one-play-per-playing.md), only if the two can't
+overlap).
 **Rationale:** timing agreement rejects most false positives caused by talk-over (a wrong
 match rarely has a consistent timecode), and it handles repeats of the same song naturally.
 Single matches are kept as *unconfirmed* rather than discarded, so nothing is silently lost.

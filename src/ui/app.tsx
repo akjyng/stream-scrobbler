@@ -1,8 +1,9 @@
 /** The review page: plays to review, providers, and settings (SPEC §8). */
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, type AppSettings, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
+import { api, LIST_LIMIT, type AppSettings, type KeyService, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
 import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
+import { groupByStream, type PlayGroup } from "./lib/group.js";
 import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
 
 const POLL_MS = 5000;
@@ -80,11 +81,20 @@ function filterFromHash(): string | undefined {
   return FILTERS.some((f) => f.id === id) ? id : undefined;
 }
 
+const SEARCH_DELAY_MS = 200;
+
 function PlaysView() {
   const [filter, setFilter] = useState(filterFromHash() ?? "pending");
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
   const [editing, setEditing] = useState<string>();
   const [message, setMessage] = useState<string>();
-  const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
+  const [undo, setUndo] = useState<string[]>();
+  const { data, error, reload } = usePoll(() => api.plays(filter, search), [filter, search], editing !== undefined);
 
   const { data: settings } = usePoll(api.settings, [], true);
   const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false, canScrobble: settings?.showCanScrobble !== false };
@@ -93,9 +103,46 @@ function PlaysView() {
     fn().then(
       () => {
         setMessage(done);
+        setUndo(undefined);
         reload();
       },
       (e: unknown) => {
+        setUndo(undefined);
+        setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+
+  const list = (plays: Play[], display: Display) => (
+    <ul class="plays">
+      {plays.map((p) =>
+        editing === p.id ? (
+          <EditForm
+            key={p.id}
+            play={p}
+            onCancel={() => setEditing(undefined)}
+            onSave={(edit) => {
+              act(() => api.edit(p.id, edit), "Saved.");
+              setEditing(undefined);
+            }}
+          />
+        ) : (
+          <PlayRow key={p.id} play={p} show={display} onEdit={() => setEditing(p.id)} act={act} />
+        ),
+      )}
+    </ul>
+  );
+
+  const ready = filter === "pending" ? (data ?? []).filter((p) => p.confirmed && p.eligibility.eligible && !p.duplicate) : [];
+  const approveAll = () => {
+    api.approveAll(ready.map((p) => p.id)).then(
+      ({ changed }) => {
+        setMessage(`${String(changed.length)} ${changed.length === 1 ? "song" : "songs"} approved.`);
+        setUndo(changed.length > 0 ? changed : undefined);
+        reload();
+      },
+      (e: unknown) => {
+        setUndo(undefined);
         setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
       },
     );
@@ -119,36 +166,59 @@ function PlaysView() {
           </button>
         ))}
       </nav>
+      <input
+        type="search"
+        class="search"
+        aria-label="Search songs"
+        placeholder="Search artist, title, album or channel"
+        value={typed}
+        disabled={editing !== undefined}
+        onInput={(e) => setTyped(e.currentTarget.value)}
+      />
       {message !== undefined && (
         <p class="message" role="status">
           {message}{" "}
+          {undo !== undefined && (
+            <>
+              <button type="button" class="link" onClick={() => act(() => api.unapproveAll(undo), "Moved back to review.")}>
+                undo
+              </button>{" "}
+            </>
+          )}
           <button type="button" class="link" onClick={() => setMessage(undefined)}>
             dismiss
           </button>
         </p>
       )}
+      {ready.length > 0 && (
+        <p class="bulk">
+          <button type="button" class="primary" disabled={editing !== undefined} onClick={approveAll}>
+            Approve all ({ready.length})
+          </button>{" "}
+          <span class="muted">Confirmed songs that can be scrobbled, without possible duplicates.</span>
+        </p>
+      )}
       {filter === "approved" && <ScrobbleBar onDone={reload} />}
       {error !== undefined && <p class="bad">Couldn't load plays: {error}</p>}
-      {data?.length === 0 && <p class="empty">Nothing here.</p>}
-      <ul class="plays">
-        {data?.map((p) =>
-          editing === p.id ? (
-            <EditForm
-              key={p.id}
-              play={p}
-              onCancel={() => setEditing(undefined)}
-              onSave={(edit) => {
-                act(() => api.edit(p.id, edit), "Saved.");
-                setEditing(undefined);
-              }}
-            />
-          ) : (
-            <PlayRow key={p.id} play={p} show={show} onEdit={() => setEditing(p.id)} act={act} />
-          ),
-        )}
-      </ul>
+      {data?.length === 0 && <p class="empty">{search === "" ? "Nothing here." : "No songs match. Other lists may have some: try All."}</p>}
+      {data && (settings?.groupByStream === false ? list(data, show) : groupByStream(data).map((g) => (
+        <section class="group" key={g.key} aria-label={groupTitle(g, show.channel)}>
+          <h2>
+            {groupTitle(g, show.channel)} <small>{g.plays.length === 1 ? "1 song" : `${String(g.plays.length)} songs`}</small>
+          </h2>
+          {list(g.plays, { ...show, channel: false })}
+        </section>
+      )))}
+      {data && data.length >= LIST_LIMIT && <p class="muted">Showing the newest {LIST_LIMIT} songs. Search to find older ones.</p>}
     </section>
   );
+}
+
+/** For example "chan · 16 December 2026, live from 20:03". */
+function groupTitle(g: PlayGroup<Play>, showChannel: boolean): string {
+  const day = new Date(g.day).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const from = g.startedAt === undefined ? "" : `, live from ${new Date(g.startedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  return `${showChannel && g.channel !== null ? `${g.channel} · ` : ""}${day}${from}`;
 }
 
 /** Which optional parts of a play to show (Settings → Display). */
@@ -216,6 +286,11 @@ function PlayRow({ play: p, show, onEdit, act }: { play: Play; show: Display; on
             </span>
           )}
         </div>
+        {p.duplicate && p.reviewStatus !== "scrobbled" && !p.deleted && (
+          <div class="note warn">
+            Possible duplicate: the same song is also listed at {new Date(p.duplicate.estimatedStart).toLocaleTimeString()} ({p.duplicate.reviewStatus === "pending" ? "to review" : p.duplicate.reviewStatus}).
+          </div>
+        )}
         {p.reviewNote !== null && <div class={`note ${p.reviewStatus === "approved" ? "warn" : "bad"}`}>{p.reviewNote}</div>}
       </div>
       <div class="when" title={`${start.toISOString().replace("T", " ").slice(0, 19)} UTC${p.startApproximate ? " (approximate)" : ""}`}>
@@ -387,7 +462,7 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string>();
   if (!data) return null;
-  if (!data.configured) return <p class="muted">Last.fm isn't set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env and restart the app (desktop app: Edit API keys… in the tray menu).</p>;
+  if (!data.configured) return <p class="muted">Last.fm isn't set up yet: add its API key under Settings.</p>;
   if (!data.connected) {
     return <p class="warn">{data.needsReconnect ? "Last.fm stopped accepting the stored sign-in." : "Not connected to Last.fm."} Connect under Settings.</p>;
   }
@@ -420,6 +495,117 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   );
 }
 
+const KEY_FORMS: Record<KeyService, { name: string; id: string; secret: string; url: string; steps: string }> = {
+  lastfm: {
+    name: "Last.fm",
+    id: "API key",
+    secret: "Shared secret",
+    url: "https://www.last.fm/api/account/create",
+    steps: "Any application name will do, and the callback URL can stay empty. Then copy the two values it shows here.",
+  },
+  twitch: {
+    name: "Twitch",
+    id: "Client ID",
+    secret: "Client secret",
+    url: "https://dev.twitch.tv/console/apps/create",
+    steps: "Use any name, the redirect URL http://localhost, any category, and client type Confidential. Then open it with Manage, copy the Client ID, and click New Secret.",
+  },
+};
+
+/** API keys of the app itself. Open when there are none; saved keys are never shown. */
+function KeysForm({ service, onSaved }: { service: KeyService; onSaved?: () => void }) {
+  const f = KEY_FORMS[service];
+  const { data, reload } = usePoll(api.keys, [], true);
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad: boolean }>();
+  if (!data) return null;
+  const { source } = data[service];
+  if (source === "env") return <p class="muted">The {f.name} keys come from the .env file. To change them, edit that file and restart the app.</p>;
+
+  const run = (action: Promise<{ note?: string }>, done: string) => {
+    setBusy(true);
+    action.then(
+      (r) => {
+        setMessage({ text: r.note ?? done, bad: false });
+        setId("");
+        setSecret("");
+        setOpen(false);
+        setBusy(false);
+        reload();
+        onSaved?.();
+      },
+      (e: unknown) => {
+        setMessage({ text: e instanceof Error ? e.message : String(e), bad: true });
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <>
+      {source === "stored" && !open ? (
+        <div class="actions">
+          <button type="button" onClick={() => setOpen(true)}>
+            Change {f.name} keys
+          </button>
+          <button type="button" class="danger" disabled={busy} onClick={() => run(api.clearKeys(service), "Keys removed.")}>
+            Remove {f.name} keys
+          </button>
+        </div>
+      ) : (
+        <form
+          class="keys"
+          aria-label={`${f.name} keys`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(api.saveKeys(service, { id, secret }), "Keys saved and accepted.");
+          }}
+        >
+          <p>
+            <a href={f.url} target="_blank" rel="noreferrer noopener">
+              Create a {f.name} application
+            </a>
+            . <span class="muted">{f.steps}</span>
+          </p>
+          <label>
+            {f.id} <input value={id} autoComplete="off" spellcheck={false} required onInput={(e) => setId(e.currentTarget.value)} />
+          </label>
+          <label>
+            {f.secret} <input type="password" value={secret} autoComplete="off" required onInput={(e) => setSecret(e.currentTarget.value)} />
+          </label>
+          <div class="actions">
+            <button type="submit" class="primary" disabled={busy}>
+              {busy ? "Checking…" : `Save ${f.name} keys`}
+            </button>
+            {open && (
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+      {message !== undefined && (
+        <p class={message.bad ? "bad" : "message"} role={message.bad ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TwitchSection() {
+  return (
+    <section class="settings" aria-label="Twitch">
+      <h2>Twitch</h2>
+      <p class="muted">Optional: adds the time into the broadcast and a VOD link to each song.</p>
+      <KeysForm service="twitch" />
+    </section>
+  );
+}
+
 function LastfmSection() {
   const { data, error, reload } = usePoll<LastfmStatus>(api.lastfm, []);
   const [message, setMessage] = useState<string>();
@@ -442,7 +628,7 @@ function LastfmSection() {
     <section class="settings" aria-label="Last.fm">
       <h2>Last.fm</h2>
       {!data.configured ? (
-        <p class="muted">Not set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env (from your Last.fm API account) and restart the app. In the desktop app, use Edit API keys… in the tray menu.</p>
+        <p class="muted">Scrobbling needs a free Last.fm API key.</p>
       ) : data.connected ? (
         <p>
           Connected as <strong>{data.user}</strong>.{" "}
@@ -463,6 +649,7 @@ function LastfmSection() {
           </button>
         </p>
       )}
+      <KeysForm service="lastfm" onSaved={reload} />
       {data.configured && <Switches items={AUTO_SCROBBLE} />}
       {data.blockedUntil !== null && <p class="warn">Waiting after a Last.fm error until {new Date(data.blockedUntil).toLocaleTimeString()}.</p>}
       {data.lastRun && <p class="muted">Last scrobble ({new Date(data.lastRun.at).toLocaleString()}): {runSummary(data.lastRun)}</p>}
@@ -761,6 +948,7 @@ interface Switch {
 }
 
 const DISPLAY: Switch[] = [
+  { key: "groupByStream", label: "Group by stream", help: "A heading for each broadcast. Without Twitch keys, for each channel and day." },
   { key: "showArtwork", label: "Album covers", help: "From the recognition provider, or else searched for on Apple's iTunes and Deezer, which sends them the song's artist and title." },
   { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
   { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },
@@ -801,6 +989,77 @@ function StartupSection() {
     </section>
   );
 }
+
+function BackupSection() {
+  const [message, setMessage] = useState<{ text: string; bad: boolean }>();
+  const [busy, setBusy] = useState(false);
+  const run = (action: Promise<string>) => {
+    setBusy(true);
+    action
+      .then(
+        (text) => setMessage({ text, bad: false }),
+        (e: unknown) => setMessage({ text: e instanceof Error ? e.message : String(e), bad: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+  const download = async (kind: "backup" | "csv", extension: string) => {
+    const url = URL.createObjectURL(await api.exportSongs(kind));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `livestream-scrobbler-${toLocalInput(Date.now()).slice(0, 10)}.${extension}`;
+    a.click();
+    // Give the browser time to start reading it.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return "File created.";
+  };
+  const restore = async (file: File) => {
+    let data: unknown;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      throw new Error("This isn't a Livestream Scrobbler backup.");
+    }
+    const { added, skipped } = await api.restoreSongs(data);
+    return `${String(added)} ${added === 1 ? "song" : "songs"} restored${skipped > 0 ? `, ${String(skipped)} already here` : ""}.`;
+  };
+  return (
+    <section class="settings" aria-label="Backup">
+      <h2>Backup and export</h2>
+      <p class="muted">A backup holds all your songs and can be restored. It doesn't contain keys, sign-ins or settings. The CSV file is for spreadsheets.</p>
+      <div class="actions">
+        <button type="button" disabled={busy} onClick={() => run(download("backup", "json"))}>
+          Download backup
+        </button>
+        <button type="button" disabled={busy} onClick={() => run(download("csv", "csv"))}>
+          Export CSV
+        </button>
+      </div>
+      <label>
+        Restore a backup
+        <input
+          type="file"
+          accept=".json,application/json"
+          disabled={busy}
+          onChange={(e) => {
+            const input = e.currentTarget;
+            const file = input.files?.[0];
+            if (!file) return;
+            run(restore(file));
+            input.value = "";
+          }}
+        />
+        <small>Adds the songs that are missing. Songs already here aren't changed.</small>
+      </label>
+      {message !== undefined && (
+        <p class={message.bad ? "bad" : "message"} role={message.bad ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const UPDATES: Switch[] = [{ key: "checkForUpdates", label: "Check for new versions", help: "Asks GitHub once a day and shows a notice here. Nothing is installed by itself." }];
 
 const AUTO_SCROBBLE: Switch[] = [
   {
@@ -902,8 +1161,14 @@ function SettingsView() {
   return (
     <section aria-label="Settings">
       <LastfmSection />
+      <TwitchSection />
       <StartupSection />
       <DisplaySection />
+      <BackupSection />
+      <section class="settings" aria-label="Updates">
+        <h2>Updates</h2>
+        <Switches items={UPDATES} />
+      </section>
       <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">
         {SETTINGS.map((s) => (
@@ -942,6 +1207,46 @@ function SettingsView() {
 
 // ---------- shell ----------
 
+const DISMISSED_KEY = "dismissedUpdate";
+
+/** The browser may refuse storage inside the extension's side panel. */
+function dismissedUpdate(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function UpdateNotice() {
+  const { data } = usePoll(api.update, []);
+  const [dismissed, setDismissed] = useState(dismissedUpdate);
+  if (!data || data.latest === null || data.latest === dismissed) return null;
+  const { latest } = data;
+  return (
+    <p class="message" role="status">
+      Version {latest} is available (you have {data.current}).{" "}
+      <a href={data.url} target="_blank" rel="noreferrer noopener">
+        Download
+      </a>{" "}
+      <button
+        type="button"
+        class="link"
+        onClick={() => {
+          setDismissed(latest);
+          try {
+            localStorage.setItem(DISMISSED_KEY, latest);
+          } catch {
+            // It comes back next time.
+          }
+        }}
+      >
+        skip this version
+      </button>
+    </p>
+  );
+}
+
 const TABS = [
   { id: "plays", label: "Plays" },
   { id: "providers", label: "Providers" },
@@ -950,7 +1255,7 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 function App() {
-  const [tab, setTab] = useState<Tab>("plays");
+  const [tab, setTab] = useState<Tab>(window.location.hash === "#settings" ? "settings" : "plays");
   return (
     <>
       <header class="top">
@@ -966,6 +1271,7 @@ function App() {
       </header>
       <div class="scroll">
         <div class="page">
+          <UpdateNotice />
           <StatusBar />
           <main>{tab === "plays" ? <PlaysView /> : tab === "providers" ? <ProvidersView /> : <SettingsView />}</main>
         </div>

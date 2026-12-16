@@ -158,6 +158,39 @@ function resumeShift(play: Play, key: string, implied: number | undefined, captu
   return shift > settings.startToleranceSec * 1000 && shift <= sinceLast ? shift : undefined;
 }
 
+/** Reloading the player, or a change in its delay, moves the position by less than this. */
+const MAX_JUMP_MS = 60_000;
+/** Starts further apart than this part of the song's length are two playings, allowing for a crossfade. */
+const SAME_PLAYING = 0.9;
+
+/**
+ * `play` made ready for a match of the same song at a position that doesn't fit, when the two
+ * would overlap: the song can't have played twice in that time. Undefined if it is another
+ * playing. The earliest start is kept.
+ *
+ * - A small jump (a reload) is recorded like a pause, so matches at either position fit.
+ * - A larger one, such as a match placed in the wrong chorus, leaves the position alone
+ *   (`positioned` is false). Only confirmed plays take those: an unconfirmed play may itself be
+ *   the one that is wrong.
+ *
+ * Such a match never confirms a play: only matches that agree on the position do.
+ */
+function afterJump(play: Play, key: string, implied: number | undefined, settings: PlaySettings): { play: Play; positioned: boolean } | undefined {
+  if (play.songKey !== key || implied === undefined || play.impliedStarts.length === 0) return undefined;
+  const duration = play.track.durationSec;
+  const limit = duration === undefined ? settings.playGapSec * 1000 : duration * 1000 * SAME_PLAYING;
+  const paused = play.pausedMs ?? 0;
+  const fromStart = implied - play.estimatedStart;
+  const fromResumed = fromStart - paused;
+  if (Math.abs(fromStart) >= limit) return undefined;
+  if (fromStart < 0 && -fromStart <= MAX_JUMP_MS) {
+    const moved = { ...play, impliedStarts: play.impliedStarts.map((t) => t + fromStart), estimatedStart: implied, pausedMs: paused - fromStart };
+    return { play: moved, positioned: true };
+  }
+  if (fromResumed > 0 && fromResumed <= MAX_JUMP_MS) return { play: { ...play, pausedMs: paused + fromResumed }, positioned: true };
+  return play.confirmed ? { play, positioned: false } : undefined;
+}
+
 function mergeTrack(base: RecognisedTrack, extra: RecognisedTrack): RecognisedTrack {
   const merged: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(extra)) {
@@ -171,7 +204,7 @@ function withoutOffset(track: RecognisedTrack): RecognisedTrack {
   return rest;
 }
 
-function addMatch(play: Play, obs: EngineObservation, track: RecognisedTrack, implied: number | undefined, settings: PlaySettings): Play {
+function addMatch(play: Play, obs: EngineObservation, track: RecognisedTrack, implied: number | undefined, settings: PlaySettings, agrees: boolean): Play {
   // Implied starts are stored with pauses taken out, so they stay comparable.
   const impliedStarts = implied === undefined ? play.impliedStarts : [...play.impliedStarts, unpaused(play, implied)];
   const observationIds = [...play.observationIds, obs.observationId];
@@ -187,7 +220,7 @@ function addMatch(play: Play, obs: EngineObservation, track: RecognisedTrack, im
     heardFrom: Math.min(play.heardFrom, obs.capturedAt),
     heardUntil: Math.max(play.heardUntil, obs.capturedAt + obs.clipLengthSec * 1000),
     lastMatchAt: Math.max(play.lastMatchAt, obs.capturedAt),
-    confirmed: play.confirmed || observationIds.length >= settings.minConfirmations,
+    confirmed: play.confirmed || (agrees && observationIds.length >= settings.minConfirmations),
   };
 }
 
@@ -207,7 +240,7 @@ export function applyObservation(
   const track = obs.result.track;
   const key = songKey(obs.providerId, track);
   const offset = track.songOffsetSec;
-  const implied = offset === undefined ? undefined : obs.capturedAt - offset * 1000;
+  let implied = offset === undefined ? undefined : obs.capturedAt - offset * 1000;
 
   let play: Play;
   let openIndex = open.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
@@ -220,11 +253,28 @@ export function applyObservation(
       open[openIndex] = { ...target, pausedMs: (target.pausedMs ?? 0) + shift };
     }
   }
-  const recentIndex = openIndex >= 0 ? -1 : recent.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
+  let recentIndex = openIndex >= 0 ? -1 : recent.findIndex((p) => belongs(p, key, implied, obs.capturedAt, settings));
+  let jumped = false;
+  if (openIndex < 0 && recentIndex < 0) {
+    // Same song at another position, but overlapping: still the same play.
+    const at = implied;
+    for (const plays of [open, recent]) {
+      const index = plays.findIndex((p) => afterJump(p, key, at, settings) !== undefined);
+      const target = plays[index];
+      const jump = target && afterJump(target, key, at, settings);
+      if (!jump) continue;
+      jumped = true;
+      plays[index] = jump.play;
+      if (plays === open) openIndex = index;
+      else recentIndex = index;
+      if (!jump.positioned) implied = undefined;
+      break;
+    }
+  }
 
   if (openIndex >= 0) {
     const before = open[openIndex] as Play;
-    play = addMatch(before, obs, track, implied, settings);
+    play = addMatch(before, obs, track, implied, settings, !jumped);
     open[openIndex] = play;
     events.push({ type: play.confirmed && !before.confirmed ? "confirmed" : "updated", play });
   } else if (recentIndex >= 0) {
@@ -238,6 +288,7 @@ export function applyObservation(
       track,
       implied,
       settings,
+      !jumped,
     );
     open.push(play);
     events.push({ type: "reopened", play });
