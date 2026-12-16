@@ -342,7 +342,7 @@ is `<provider id>:<providerTrackId>` instead.
 
 **Play.** A play is one playback of one song. A new match observation joins an existing play
 when it has the same song key and `|impliedStart − play.estimatedStart| ≤ startToleranceSec`
-(default 10 s). Otherwise it starts a new play. So:
+(default 10 s). Otherwise, unless one of the cases below applies, it starts a new play. So:
 - repeated detections of the same playback collapse into one entry (dedup);
 - the same song played again later becomes a separate entry (its implied start differs).
 
@@ -351,8 +351,17 @@ song whose implied start is later by more than the tolerance still joins the pla
 shift is no longer than the time since the play's last match (so a pause can explain it) and
 that time is within `playGapSec`. The shift is added to the play's `pausedMs`. The play keeps
 its start time, later matches are compared after taking the pause out, and the expected end
-moves back by the pause. Played time doesn't count the pause. An *earlier* implied start (a
-skip back or a replay) is never treated as a pause.
+moves back by the pause. Played time doesn't count the pause.
+
+**Jumps.** Reloading the page or a change in the player's delay also moves the position, in either
+direction. Two starts closer than 90% of the song's length (or `playGapSec` if the length is
+unknown) can't be two playings, so the match joins the play, which keeps the **earliest** start:
+- up to 60 s, the jump is recorded in `pausedMs`, so matches at either position fit;
+- a larger jump joins only a confirmed play, and leaves its start and position alone, as the match
+  was probably placed in the wrong part of the song.
+
+A match that joins through a jump never confirms the play: that takes matches that agree. A song on
+repeat starts at least its own length later, so it still becomes a new play.
 
 A detected pause isn't always real: when a song repeats a section, the provider may place a
 clip in either copy, so matches alternate between two implied starts. A match therefore joins
