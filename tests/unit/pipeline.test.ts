@@ -39,6 +39,7 @@ function setup(
     userDailyCap: () => undefined,
   });
   const lookups: string[] = [];
+  const covers: string[] = [];
   const streamLookups: string[] = [];
   const vodLookups: string[] = [];
   const pipeline = new RecognitionPipeline({
@@ -51,6 +52,7 @@ function setup(
       },
     },
     playSettings: () => DEFAULT_PLAY_SETTINGS,
+    artwork: { get: (p) => { covers.push(p.title); return null; } },
     clipSpacing: () => ({ captureIntervalSec: 30, confirmedIntervalSec: 75, playGapSec: 90 }),
     now: () => now,
     newId: () => `${prefix}-${String(++n)}`,
@@ -62,10 +64,20 @@ function setup(
   const clip = (atSec: number, overrides: Partial<AudioClip> = {}): AudioClip => ({
     pcm: new Int16Array(16000 * 10), sampleRate: 16000, channels: 1, capturedAt: T0 + atSec * 1000, ...overrides,
   });
-  return { repo, pipeline, fake, clip, lookups, streamLookups, vodLookups, setNow: (sec: number) => { now = T0 + sec * 1000; } };
+  return { repo, pipeline, fake, clip, lookups, covers, streamLookups, vodLookups, setNow: (sec: number) => { now = T0 + sec * 1000; } };
 }
 
 describe("RecognitionPipeline", () => {
+  it("looks up the cover as soon as a song is recognised, so it's ready when the page opens", async () => {
+    const { pipeline, clip, covers, setNow } = setup({ script: [{ kind: "no-match" }, match(40)] });
+    setNow(20);
+    await pipeline.handleClip({}, clip(5));
+    expect(covers).toEqual([]);
+    setNow(50);
+    await pipeline.handleClip({}, clip(35));
+    expect(covers).toEqual(["Song"]);
+  });
+
   it("says when the next clip is needed once a song is confirmed", async () => {
     const { pipeline, clip, setNow } = setup({ script: [match(5, { durationSec: 240 }), match(35, { durationSec: 240 }), { kind: "no-match" }] });
     setNow(20);

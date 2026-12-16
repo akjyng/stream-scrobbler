@@ -307,7 +307,7 @@ are cached. This chain is an internal interface and not a plugin point: see reco
 why.
 
 **Album covers** for the review page come from the same iTunes Search API. They are looked up in
-the background, one every 4 seconds at most, and cached (misses for a week). A cover is used only
+the background as soon as a song is recognised, one every 4 seconds at most, and cached (misses for a week). A cover is used only
 when the title and main artist match, preferring the play's album. The user can turn them off,
 which also stops the lookups.
 

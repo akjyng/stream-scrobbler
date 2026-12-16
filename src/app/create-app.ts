@@ -126,6 +126,10 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
   const streams = new StreamTracker(helix, { refreshSec: () => loadAppSettings(repo).streamRefreshSec });
   const vods = helix ? new VodResolver(helix, repo, deps.log ? { log: deps.log } : {}) : undefined;
 
+  const covers = new ArtworkLookup(new ItunesSource(deps.fetch), repo);
+  // Turning covers off also stops the lookups.
+  const artwork: Pick<ArtworkLookup, "get"> = { get: (query) => (loadAppSettings(repo).showArtwork ? covers.get(query) : null) };
+
   const pipeline = new RecognitionPipeline({
     repo,
     host,
@@ -133,6 +137,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(vods && { vods }),
     durations: new DurationLookup([new ItunesSource(deps.fetch)], repo),
     playSettings: () => loadAppSettings(repo),
+    artwork,
     clipSpacing: () => {
       const settings = loadAppSettings(repo);
       // The provider may need a longer interval than the setting.
@@ -165,7 +170,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(vods && { vods }),
     ...(deps.startup && { startup: deps.startup }),
     lastfm,
-    artwork: new ArtworkLookup(new ItunesSource(deps.fetch), repo),
+    artwork,
     catalogue: new LocalCatalogue({
       dataDir: config.dataDir,
       host,
