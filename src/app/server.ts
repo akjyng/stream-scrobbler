@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
+import type { StreamState } from "./twitch/streams.js";
 import type { ArtworkLookup } from "./metadata/artwork.js";
 import type { LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
@@ -25,6 +26,8 @@ export interface ServerDeps {
   readonly isAllowedOrigin: (origin: string) => boolean;
   readonly version: string;
   readonly now?: () => number;
+  /** Whether a channel is live; absent when Twitch isn't configured. */
+  readonly streams?: { current(channel: string): Promise<StreamState> };
   /** VOD lookups; absent when Twitch isn't configured. */
   readonly vods?: { recheck(streamId: string): Promise<unknown> };
   /** Folder with the built review page (index.html, app.js, …). */
@@ -82,14 +85,18 @@ function hostName(host: string | undefined): string {
 
 const MAX_CLIP_BYTES = 16 * 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = 24 * 3_600_000;
+const channelLogin = z.string().regex(/^[A-Za-z0-9_]{1,50}$/, "must be a channel login (letters, digits, underscore)");
+
 const ALLOWED_HEADERS = ["content-type", "x-scrobbler-token", "x-captured-at", "x-sample-rate", "x-channels", "x-channel"];
 
 const clipHeaders = z.object({
   "x-captured-at": z.coerce.number().int().positive(),
   "x-sample-rate": z.coerce.number().int().min(8000).max(192000),
   "x-channels": z.enum(["1", "2"]).transform((v): 1 | 2 => (v === "1" ? 1 : 2)),
-  "x-channel": z.string().regex(/^[A-Za-z0-9_]{1,50}$/, "must be a channel login (letters, digits, underscore)").optional(),
+  "x-channel": channelLogin.optional(),
 });
+
+const captureConfigQuery = z.object({ channel: channelLogin.optional() });
 
 const playsQuery = z.object({
   filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed", "deleted"]).optional(),
@@ -231,9 +238,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { provider, captureConfig: host.captureConfig() };
   });
 
-  app.get("/api/capture-config", (_req, reply) => {
+  app.get("/api/capture-config", async (req, reply) => {
+    const q = captureConfigQuery.safeParse(req.query);
+    if (!q.success) return badRequest(reply, zodMessage(q.error));
     const config = host.captureConfig();
-    return config ?? reply.code(409).send({ error: "no recognition provider is active" });
+    if (!config) return reply.code(409).send({ error: "no recognition provider is active" });
+    const stream = q.data.channel !== undefined ? await deps.streams?.current(q.data.channel) : undefined;
+    return { ...config, ...(stream && stream.status !== "unknown" && { live: stream.status === "live" }) };
   });
 
   app.post("/api/clips", { bodyLimit: MAX_CLIP_BYTES }, async (req, reply) => {

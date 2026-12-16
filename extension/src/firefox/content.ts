@@ -19,10 +19,15 @@ declare global {
 }
 
 const BUFFER_FRAMES = 4096;
+const VIDEO_CHECK_MS = 2000;
+/** How long an allowed AudioContext may take to start. */
+const AUDIO_START_MS = 500;
 
 let context: AudioContext | undefined;
 const sources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
-let tap: { processor: ScriptProcessorNode; source: MediaElementAudioSourceNode; sink: GainNode } | undefined;
+let tap: { video: HTMLVideoElement; processor: ScriptProcessorNode; source: MediaElementAudioSourceNode; sink: GainNode } | undefined;
+/** Aborted on stop, so that a start still waiting for the player gives up. */
+let current = new AbortController();
 let loop: CaptureLoop | undefined;
 const recorder = new ChunkRecorder();
 
@@ -41,23 +46,55 @@ function findVideo(): HTMLVideoElement | undefined {
   return videos.filter((v) => v.readyState > 0).sort((a, b) => area(b) - area(a))[0];
 }
 
-async function start(channel: string | undefined): Promise<void> {
-  stop();
-  const video = findVideo();
-  if (!video) {
-    report({ target: "background", type: "stopped", reason: "no playing video found on this page" });
-    return;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function reportStatus(text: string): void {
+  report({ target: "background", type: "status", text });
+}
+
+/** The player's video once it plays. The page may still be loading. */
+async function waitForVideo(signal: AbortSignal): Promise<HTMLVideoElement | undefined> {
+  for (;;) {
+    const video = findVideo();
+    if (signal.aborted) return undefined;
+    if (video && !video.paused) return video;
+    reportStatus("waiting for the stream to play");
+    await sleep(VIDEO_CHECK_MS);
   }
-  context ??= new AudioContext();
+}
+
+/**
+ * Resolves once Firefox lets this page process audio, which can take a click on the page. The
+ * player must not be connected before that: its sound would go to a context that isn't running.
+ */
+async function audioAllowed(ctx: AudioContext, signal: AbortSignal): Promise<void> {
+  // Not awaited: while blocked, resume() stays pending instead of failing.
+  const resume = () => void ctx.resume().catch(() => undefined);
+  resume();
+  await sleep(AUDIO_START_MS);
+  if (ctx.state === "running" || signal.aborted) return;
+  reportStatus("click anywhere on the page to allow audio capture");
+  await new Promise<void>((resolve) => {
+    const done = new AbortController();
+    const finish = () => {
+      done.abort();
+      resolve();
+    };
+    for (const type of ["click", "keydown"]) document.addEventListener(type, resume, { capture: true, signal: done.signal });
+    ctx.addEventListener("statechange", () => { if (ctx.state === "running") finish(); }, { signal: done.signal });
+    signal.addEventListener("abort", finish, { signal: done.signal });
+  });
+}
+
+/** Feed `video`'s sound to the recorder, as well as to the speakers. */
+function connect(ctx: AudioContext, video: HTMLVideoElement): void {
+  disconnect();
   let source = sources.get(video);
   if (!source) {
-    source = context.createMediaElementSource(video);
-    source.connect(context.destination); // keep the stream audible
+    source = ctx.createMediaElementSource(video);
+    source.connect(ctx.destination); // keep the stream audible
     sources.set(video, source);
   }
-  if (context.state === "suspended") await context.resume().catch(() => undefined);
-  const ctx = context;
-
   // ScriptProcessorNode is deprecated but simple here; an AudioWorklet module would have to be
   // loaded from an extension URL into the page, which page CSP can block.
   const processor = ctx.createScriptProcessor(BUFFER_FRAMES, 2, 2);
@@ -71,11 +108,32 @@ async function start(channel: string | undefined): Promise<void> {
   source.connect(processor);
   processor.connect(sink);
   sink.connect(ctx.destination);
-  tap = { processor, source, sink };
+  tap = { video, processor, source, sink };
+}
+
+async function start(channel: string | undefined, auto: boolean): Promise<void> {
+  stop();
+  const { signal } = current;
+  const aborted = () => signal.aborted; // a call, because it changes while we wait
+  const found = auto ? await waitForVideo(signal) : findVideo();
+  if (aborted()) return;
+  if (!found) {
+    report({ target: "background", type: "stopped", reason: "no playing video found on this page" });
+    return;
+  }
+  const ctx = (context ??= new AudioContext());
+  if (ctx.state !== "running") await audioAllowed(ctx, signal);
+  if (aborted()) return;
+  connect(ctx, found.isConnected ? found : (findVideo() ?? found));
 
   loop = new CaptureLoop({
-    getConfig: () => sendToBackground<ConfigReply>({ target: "background", type: "config" }),
-    record: (seconds) => recorder.record(seconds, ctx.sampleRate),
+    getConfig: () => sendToBackground<ConfigReply>({ target: "background", type: "config", ...(auto && channel !== undefined && { channel }) }),
+    record: (seconds) => {
+      // Twitch sometimes replaces its video element, for example when changing channel.
+      const video = tap?.video.isConnected === false ? findVideo() : undefined;
+      if (video) connect(ctx, video);
+      return recorder.record(seconds, ctx.sampleRate);
+    },
     convert: convertClip,
     upload: (clip) =>
       sendToBackground<ClipVerdict>({
@@ -88,11 +146,9 @@ async function start(channel: string | undefined): Promise<void> {
         ...(channel !== undefined && { channel }),
       }),
     status: (text) => {
-      report({
-        target: "background",
-        type: "status",
-        text: ctx.state === "suspended" ? "click anywhere on the page to allow audio capture" : video.muted ? `${text} (the player is muted: unmute it)` : text,
-      });
+      reportStatus(
+        ctx.state === "suspended" ? "click anywhere on the page to allow audio capture" : tap?.video.muted === true ? `${text} (the player is muted: unmute it)` : text,
+      );
     },
     stopped: (reason) => {
       stop();
@@ -107,17 +163,22 @@ async function start(channel: string | undefined): Promise<void> {
   loop.start();
 }
 
+function disconnect(): void {
+  if (!tap) return;
+  tap.source.disconnect(tap.processor);
+  tap.processor.disconnect();
+  tap.sink.disconnect();
+  tap.processor.onaudioprocess = null;
+  tap = undefined;
+}
+
 function stop(): void {
+  current.abort();
+  current = new AbortController();
   loop?.stop();
   loop = undefined;
   recorder.cancel("stopped");
-  if (tap) {
-    tap.source.disconnect(tap.processor);
-    tap.processor.disconnect();
-    tap.sink.disconnect();
-    tap.processor.onaudioprocess = null;
-    tap = undefined;
-  }
+  disconnect();
 }
 
 if (!globalThis.__livestreamScrobblerLoaded) {
@@ -127,7 +188,7 @@ if (!globalThis.__livestreamScrobblerLoaded) {
     const msg = raw as ToContent;
     if (msg.type === "stop") stop();
     else {
-      start(msg.channel).catch((e: unknown) => {
+      start(msg.channel, msg.auto).catch((e: unknown) => {
         stop();
         report({ target: "background", type: "stopped", reason: `could not capture the player: ${e instanceof Error ? e.message : String(e)}` });
       });

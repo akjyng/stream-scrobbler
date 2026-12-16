@@ -7,6 +7,7 @@ import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
 import { buildServer } from "../../src/app/server.js";
 import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
+import type { StreamState } from "../../src/app/twitch/streams.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
 
 const TOKEN = "test-pairing-token";
@@ -14,7 +15,7 @@ const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => { await close?.(); });
 
-async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null = "fake") {
+async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null = "fake", stream?: StreamState) {
   const now = Date.now();
   const repo = new Repository(openDatabase(":memory:"));
   const fake = createFakeProvider({
@@ -33,6 +34,7 @@ async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null =
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
   const app = await buildServer({
     repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test",
+    ...(stream && { streams: { current: () => Promise.resolve(stream) } }),
     uiDir: fileURLToPath(new URL("../fixtures/ui/", import.meta.url)),
   });
   close = () => app.close();
@@ -128,6 +130,19 @@ describe("server: status, capture config, plays", () => {
     });
     const idle = await setup({}, null);
     expect((await idle.app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).statusCode).toBe(409);
+  });
+
+  it("says whether a channel is live when asked about one, if it knows", async () => {
+    const live = async (stream?: StreamState) => {
+      const { app } = await setup({}, "fake", stream);
+      return (await app.inject({ method: "GET", url: "/api/capture-config?channel=chan", headers: auth })).json<{ live?: boolean }>().live;
+    };
+    expect(await live({ status: "offline" })).toBe(false);
+    expect(await live({ status: "live", stream: { id: "1", userId: "2", startedAt: 0 } as never })).toBe(true);
+    expect(await live({ status: "unknown", reason: "x" })).toBeUndefined();
+    expect(await live()).toBeUndefined();
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/capture-config?channel=a%2Fb", headers: auth })).statusCode).toBe(400);
   });
 
   it("serialises an indefinite pause as until: null", async () => {

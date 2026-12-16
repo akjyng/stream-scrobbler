@@ -149,6 +149,13 @@ click **Save and test**.
    muted player gives silent clips. If the badge title says "click anywhere on the page",
    click the page once so Firefox allows audio processing.
 
+**Automatic listening (Firefox only).** In the extension's settings (**⚙**), tick *Start listening
+when a Twitch channel opens*, and optionally list the channels to do it for. It listens to one tab
+at a time and follows it to other channels. Stopping from the menu leaves the open channels alone
+until you go to another one. Firefox may need one click on the page before it allows audio
+processing. With Twitch set up, offline channels aren't recorded. It uses your provider's requests
+like normal listening, so the daily limit still applies.
+
 **Chrome (116 or later)**
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose
    `extension/dist/chrome`.

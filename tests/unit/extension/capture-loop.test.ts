@@ -146,6 +146,18 @@ describe("fetchCaptureConfig / uploadClip", () => {
     expect(await fetchCaptureConfig("http://127.0.0.1:8790", "t", () => Promise.reject(new TypeError("x")))).toMatchObject({ kind: "retry", detail: expect.stringContaining("running") as string });
   });
 
+  it("waits while a channel it started on by itself is offline", async () => {
+    const urls: string[] = [];
+    const answer = (live?: boolean): typeof fetch => (input) => {
+      urls.push(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(new Response(JSON.stringify({ ...CONFIG, ...(live !== undefined && { live }) })));
+    };
+    expect(await fetchCaptureConfig("http://127.0.0.1:8790", "t", answer(false), "chan")).toMatchObject({ kind: "wait", detail: "chan is offline" });
+    expect(urls[0]).toBe("http://127.0.0.1:8790/api/capture-config?channel=chan");
+    expect(await fetchCaptureConfig("http://127.0.0.1:8790", "t", answer(true), "chan")).toMatchObject(CONFIG);
+    expect(await fetchCaptureConfig("http://127.0.0.1:8790", "t", answer(), "chan")).toMatchObject(CONFIG);
+  });
+
   it("rejects a config that doesn't look right", async () => {
     expect(await fetchCaptureConfig("http://127.0.0.1:8790", "t", respond(200, { sampleRate: "x" }))).toMatchObject({ kind: "retry" });
   });

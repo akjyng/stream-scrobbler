@@ -10,17 +10,29 @@
     button { margin-top: 1rem; padding: .4rem 1rem; font: inherit; }
     .ok { color: #1d6b2f; } .bad { color: #a32020; }
     small { color: #555; }
+    fieldset { margin-top: 1.5rem; border: 1px solid #ccc; border-radius: 6px; }
+    legend { font-weight: 600; }
+    .check { margin-top: .3rem; } .check input { width: auto; }
   </style>
 </head>
 <body>
   <h1>Livestream Scrobbler</h1>
-  <p>Connect the extension to the local app. Start the app with <code>npm start</code>; it prints the pairing token.</p>
+  <p>Connect the extension to the local app. Copy the pairing token from the app: <em>Copy pairing token</em> in its tray menu, or the log when started with <code>npm start</code>.</p>
   <form id="form">
     <label for="appUrl">App address</label>
     <input id="appUrl" type="url" placeholder="http://127.0.0.1:8790">
     <label for="token">Pairing token</label>
     <input id="token" type="password" autocomplete="off" required>
-    <small>Stored only in this browser profile.</small><br>
+    <small>Stored only in this browser profile.</small>
+    <fieldset id="auto" hidden>
+      <legend>Automatic listening</legend>
+      <label class="check"><input id="autoListen" type="checkbox"> Start listening when a Twitch channel opens</label>
+      <small>Sends clips of the stream to your recognition provider without you clicking Start, one tab at a
+      time. Stopping from the menu leaves that channel alone until you open another.</small>
+      <label for="autoChannels">Only these channels</label>
+      <input id="autoChannels" type="text" autocomplete="off" placeholder="all channels">
+      <small>Channel names, separated by commas. Leave empty for every channel.</small>
+    </fieldset>
     <button type="submit">Save and test</button>
   </form>
   <p id="result" role="status"></p>

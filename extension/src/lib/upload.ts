@@ -106,10 +106,18 @@ function isCaptureConfig(x: unknown): x is CaptureConfig {
 const UNREACHABLE = "can't reach the app: is it running?";
 
 /** Ask the app what to capture. Anything other than a config comes back as a verdict. */
-export async function fetchCaptureConfig(appUrl: string, token: string, fetchFn: typeof fetch): Promise<CaptureConfig | ClipVerdict> {
+export async function fetchCaptureConfig(
+  appUrl: string,
+  token: string,
+  fetchFn: typeof fetch,
+  /** Given when listening started by itself: an offline channel then isn't recorded. */
+  onlyIfLive?: string,
+): Promise<CaptureConfig | ClipVerdict> {
+  const url = new URL("/api/capture-config", appUrl);
+  if (onlyIfLive !== undefined) url.searchParams.set("channel", onlyIfLive);
   let res: Response;
   try {
-    res = await fetchFn(new URL("/api/capture-config", appUrl).toString(), { headers: { "x-scrobbler-token": token } });
+    res = await fetchFn(url.toString(), { headers: { "x-scrobbler-token": token } });
   } catch {
     return { kind: "retry", detail: UNREACHABLE };
   }
@@ -117,6 +125,7 @@ export async function fetchCaptureConfig(appUrl: string, token: string, fetchFn:
   if (res.status === 401 || res.status === 403) return { kind: "fatal", detail: "the app refused the pairing token: check the extension options" };
   if (!res.ok) return { kind: "retry", detail: `capture config: HTTP ${String(res.status)}` };
   const body: unknown = await res.json().catch(() => undefined);
+  if (onlyIfLive !== undefined && isObj(body) && body.live === false) return { kind: "wait", until: undefined, detail: `${onlyIfLive} is offline` };
   return isCaptureConfig(body) ? body : { kind: "retry", detail: "the app sent an unexpected capture config" };
 }
 

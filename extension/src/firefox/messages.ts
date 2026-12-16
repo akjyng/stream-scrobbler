@@ -2,11 +2,11 @@
 import type { CaptureConfig, ClipVerdict } from "../lib/upload.js";
 
 export type ToContent =
-  | { readonly target: "content"; readonly type: "start"; readonly channel?: string }
+  | { readonly target: "content"; readonly type: "start"; readonly channel?: string; /** Started without a click: wait for the player. */ readonly auto: boolean }
   | { readonly target: "content"; readonly type: "stop" };
 
 export type FromContent =
-  | { readonly target: "background"; readonly type: "config" }
+  | { readonly target: "background"; readonly type: "config"; /** Ask the app whether this channel is live, and wait if it isn't. */ readonly channel?: string }
   | {
       readonly target: "background";
       readonly type: "upload";

@@ -6,9 +6,8 @@
  */
 import { channelFromUrl } from "./lib/channel.js";
 import { popupView, type AppState } from "./lib/popup-model.js";
-import { loadOptions, type PopupReply, type ToBackground } from "./messages.js";
+import { LISTEN_ORIGINS, loadOptions, type PopupReply, type ToBackground } from "./messages.js";
 
-const ORIGINS = ["https://*.twitch.tv/*", "http://127.0.0.1/*", "http://localhost/*"];
 const IS_CHROME = typeof chrome.tabCapture !== "undefined";
 
 function el(id: string): HTMLElement {
@@ -84,7 +83,7 @@ toggle.addEventListener("click", () => {
   showMessage(undefined);
   // Both requests must start synchronously inside the click.
   const streamId = IS_CHROME ? chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }) : Promise.resolve(undefined);
-  const granted = IS_CHROME ? Promise.resolve(true) : chrome.permissions.request({ origins: ORIGINS });
+  const granted = IS_CHROME ? Promise.resolve(true) : chrome.permissions.request({ origins: LISTEN_ORIGINS });
   void (async () => {
     try {
       if (!(await granted)) {

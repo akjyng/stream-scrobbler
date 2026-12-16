@@ -122,8 +122,20 @@ Records are in `docs/decisions/`.
 In Firefox, which has no tab capture API, a content script taps the Twitch player's `<video>`
 element with Web Audio instead, and the background script relays its requests to the app
 (record 0021). Steps 2–5 are otherwise the same, and both browsers share the capture loop.
-   It pauses while no provider is active, or while the provider is rate-limited, out of
-   quota or failing (§7).
+
+**Automatic listening (Firefox, off by default).** The extension can start by itself when a Twitch
+channel opens, for every channel or only listed ones. Chrome can't: tab capture needs a click.
+- One tab at a time: a tab being listened to is never dropped for another. When it closes, an open
+  channel tab takes over, the one in front first.
+- Stopping by hand, or a failure that needs the user, leaves the open channels alone until their
+  tab goes to another channel or the settings change.
+- It waits for the player, and for Firefox to allow audio, before connecting to the player:
+  connecting earlier would mute the stream.
+- It asks for the capture parameters with `?channel=`; the app adds `live` when it knows, and an
+  offline channel isn't recorded.
+
+Capture pauses while no provider is active, or while the provider is rate-limited, out of quota or
+failing (§7).
 
 ### 3.2 The provider contract (`@stream-scrobbler/provider-api`)
 A provider package's default export is a `RecognitionProvider`:
