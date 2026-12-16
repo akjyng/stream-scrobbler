@@ -568,6 +568,13 @@ tab:
   - secrets show as "set" or "not set" and can only be replaced, never read back;
   - a "test" button that sends one short silent clip, to check the provider is reachable and
     configured (one request, labelled as such).
+- **Backup and export** (record 0030):
+  - a JSON backup of all plays, deleted ones included, with edits, review state, stream and VOD.
+    It never contains keys, sessions, tokens or settings;
+  - restoring checks the whole file first, then adds plays whose id isn't there yet. Existing plays
+    are left alone, approved ones return to review, and open ones are closed;
+  - a CSV of all plays as shown, without deleted ones. Cells that a spreadsheet would run as a
+    formula are prefixed with an apostrophe.
 - Live updates while capture runs (polling the local API is enough).
 
 ## 9. Security and privacy

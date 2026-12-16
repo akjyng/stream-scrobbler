@@ -35,3 +35,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0027 | [Automatic listening in Firefox](0027-automatic-listening.md) | Accepted |
 | 0028 | [Automatic scrobbling of approved songs](0028-automatic-scrobbling.md) | Accepted |
 | 0029 | [Last.fm and Twitch keys in the settings page](0029-api-keys-in-settings.md) | Accepted |
+| 0030 | [Backup as a file that adds missing songs](0030-backup-and-restore.md) | Accepted |

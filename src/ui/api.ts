@@ -6,18 +6,23 @@ const token = document.querySelector<HTMLMetaElement>('meta[name="scrobbler-toke
 
 export class ApiError extends Error {}
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const res = await fetch(path, {
     method,
     headers: { "x-scrobbler-token": token, ...(body !== undefined && { "content-type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
-  const data: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
+    const data: unknown = await res.json().catch(() => undefined);
     const msg = typeof data === "object" && data !== null && "error" in data ? String(data.error) : `HTTP ${String(res.status)}`;
     throw new ApiError(msg);
   }
-  return data as T;
+  return res;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
+  return (await res.json().catch(() => undefined)) as T;
 }
 
 export type VodInfo =
@@ -143,6 +148,8 @@ export const api = {
   scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
   availableProviders: () => call<AvailableProvider[]>("GET", "/api/providers/available"),
   installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
+  exportSongs: async (kind: "backup" | "csv") => (await send("GET", kind === "csv" ? "/api/export.csv" : "/api/backup")).blob(),
+  restoreSongs: (backup: unknown) => call<{ added: number; skipped: number }>("POST", "/api/backup/restore", backup),
   keys: () => call<KeyStatuses>("GET", "/api/keys"),
   saveKeys: (service: KeyService, keys: { id: string; secret: string }) => call<{ note?: string }>("PUT", `/api/keys/${service}`, keys),
   clearKeys: (service: KeyService) => call<{ note?: string }>("DELETE", `/api/keys/${service}`),

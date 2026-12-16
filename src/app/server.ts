@@ -14,6 +14,7 @@ import type { StreamState } from "./twitch/streams.js";
 import { COVER_DOMAINS, type PlayCovers } from "./metadata/artwork.js";
 import { LASTFM_NOT_SET_UP, type LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
+import { createBackup, readBackup, toCsv } from "./backup.js";
 import { KEY_SERVICES, type KeyPair, type KeyService, type KeyStatus, type KeyUpdate } from "./service-keys.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
@@ -104,6 +105,7 @@ function hostName(host: string | undefined): string {
 }
 
 const MAX_CLIP_BYTES = 16 * 1024 * 1024;
+const MAX_BACKUP_BYTES = 256 * 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = 24 * 3_600_000;
 const channelLogin = z.string().regex(/^[A-Za-z0-9_]{1,50}$/, "must be a channel login (letters, digits, underscore)");
 
@@ -340,6 +342,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return repo.getPlay(req.params.id, loadAppSettings(repo));
     });
   }
+
+  app.get("/api/backup", () => createBackup(repo.exportPlays(), now()));
+  app.get("/api/export.csv", (_req, reply) =>
+    reply.type("text/csv; charset=utf-8").send(toCsv(repo.listPlays({ limit: Number.MAX_SAFE_INTEGER }, loadAppSettings(repo)))),
+  );
+  app.post("/api/backup/restore", { bodyLimit: MAX_BACKUP_BYTES }, (req, reply) => {
+    const backup = readBackup(req.body);
+    return backup.ok ? repo.importPlays(backup.songs) : badRequest(reply, backup.error);
+  });
 
   // Many at once: only songs that need no second look, checked again here as the page may be behind.
   app.post("/api/plays/approve", (req, reply) => {

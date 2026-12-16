@@ -126,6 +126,11 @@ app another way, run `npm run build:ui` once.
   off grouping by stream, album covers, the Twitch channel, the "music may be silent" note and the "can scrobble" text
   (songs that won't scrobble still say why). The desktop app can also be set to start with Windows.
 
+**Backup and export**, under **Settings**: *Download backup* saves all songs, with edits and review
+state, to a file that *Restore a backup* reads again. Restoring adds missing songs and never changes
+the ones you have. Songs that were approved come back under *To review*, as they may have been
+scrobbled since. The backup has no keys, sign-ins or settings. *Export CSV* is for spreadsheets.
+
 Album covers come from the recognition provider when it sends one. Otherwise the app searches
 Apple's iTunes and then Deezer, which receive the song's artist and title, and last asks the
 provider. Images load from those services' servers. Turn covers off to stop all of it.

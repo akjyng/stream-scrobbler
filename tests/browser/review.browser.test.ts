@@ -4,6 +4,7 @@
  * (needs `npx playwright install chromium` once).
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -190,6 +191,24 @@ describe("review page: plays", () => {
     await ui().getByRole("button", { name: "Remove Twitch keys" }).click();
     await expect.poll(() => form.count()).toBe(1);
     expect(repo.getKv("keys.twitch")).toBe("");
+  });
+
+  it("downloads a backup and restores it", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const save = async (name: string) => {
+      const [file] = await Promise.all([ui().waitForEvent("download"), ui().getByRole("button", { name }).click()]);
+      return { name: file.suggestedFilename(), path: await file.path() };
+    };
+    expect((await save("Export CSV")).name).toMatch(/^livestream-scrobbler-\d{4}-\d\d-\d\d\.csv$/);
+    const backup = await save("Download backup");
+    expect(backup.name).toMatch(/\.json$/);
+    const text = readFileSync(backup.path, "utf8").replace('"id":"a"', '"id":"lost"');
+    const restore = ui().getByLabel("Restore a backup");
+    await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from(text) });
+    await expect.poll(() => ui().getByText("1 song restored, 2 already here.").count()).toBe(1);
+    expect(repo.getPlay("lost")?.title).toBe("Song a");
+    await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from("nonsense") });
+    await expect.poll(() => ui().getByRole("alert").textContent()).toContain("isn't a Livestream Scrobbler backup");
   });
 
   it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {

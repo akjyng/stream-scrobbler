@@ -990,6 +990,75 @@ function StartupSection() {
   );
 }
 
+function BackupSection() {
+  const [message, setMessage] = useState<{ text: string; bad: boolean }>();
+  const [busy, setBusy] = useState(false);
+  const run = (action: Promise<string>) => {
+    setBusy(true);
+    action
+      .then(
+        (text) => setMessage({ text, bad: false }),
+        (e: unknown) => setMessage({ text: e instanceof Error ? e.message : String(e), bad: true }),
+      )
+      .finally(() => setBusy(false));
+  };
+  const download = async (kind: "backup" | "csv", extension: string) => {
+    const url = URL.createObjectURL(await api.exportSongs(kind));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `livestream-scrobbler-${toLocalInput(Date.now()).slice(0, 10)}.${extension}`;
+    a.click();
+    // Give the browser time to start reading it.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return "File created.";
+  };
+  const restore = async (file: File) => {
+    let data: unknown;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      throw new Error("This isn't a Livestream Scrobbler backup.");
+    }
+    const { added, skipped } = await api.restoreSongs(data);
+    return `${String(added)} ${added === 1 ? "song" : "songs"} restored${skipped > 0 ? `, ${String(skipped)} already here` : ""}.`;
+  };
+  return (
+    <section class="settings" aria-label="Backup">
+      <h2>Backup and export</h2>
+      <p class="muted">A backup holds all your songs and can be restored. It doesn't contain keys, sign-ins or settings. The CSV file is for spreadsheets.</p>
+      <div class="actions">
+        <button type="button" disabled={busy} onClick={() => run(download("backup", "json"))}>
+          Download backup
+        </button>
+        <button type="button" disabled={busy} onClick={() => run(download("csv", "csv"))}>
+          Export CSV
+        </button>
+      </div>
+      <label>
+        Restore a backup
+        <input
+          type="file"
+          accept=".json,application/json"
+          disabled={busy}
+          onChange={(e) => {
+            const input = e.currentTarget;
+            const file = input.files?.[0];
+            if (!file) return;
+            run(restore(file));
+            input.value = "";
+          }}
+        />
+        <small>Adds the songs that are missing. Songs already here aren't changed.</small>
+      </label>
+      {message !== undefined && (
+        <p class={message.bad ? "bad" : "message"} role={message.bad ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
 const AUTO_SCROBBLE: Switch[] = [
   {
     key: "autoScrobble",
@@ -1093,6 +1162,7 @@ function SettingsView() {
       <TwitchSection />
       <StartupSection />
       <DisplaySection />
+      <BackupSection />
       <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">
         {SETTINGS.map((s) => (

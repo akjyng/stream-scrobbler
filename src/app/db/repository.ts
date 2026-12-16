@@ -90,6 +90,20 @@ export interface DuplicateInfo {
   readonly reviewStatus: ReviewStatus;
 }
 
+/** Everything about a play that a backup keeps. */
+export interface SavedPlay {
+  readonly play: Play;
+  readonly channel: string | null;
+  readonly stream: { readonly id: string; readonly userId: string; readonly startedAt: number } | null;
+  readonly videoId: string | null;
+  readonly edits: PlayEdits | null;
+  readonly vodOffsetAdjustSec: number;
+  readonly reviewStatus: ReviewStatus;
+  readonly reviewNote: string | null;
+  readonly scrobbledAt: number | null;
+  readonly deletedAt: number | null;
+}
+
 export type VodInfo =
   | { readonly status: "found"; readonly videoId: string; readonly timestampSec: number; readonly url: string; readonly note: string }
   | { readonly status: "pending" | "none" };
@@ -324,6 +338,57 @@ export class Repository {
       .prepare(`SELECT ${PLAY_COLUMNS} ${where}${matches} ORDER BY p.estimated_start DESC LIMIT ?`)
       .all(...params, ...words, options.limit ?? 500) as unknown as PlayRow[];
     return rows.map((r) => toRecord(r, timing, this.now()));
+  }
+
+  /** All plays, deleted ones included, oldest first. */
+  exportPlays(): SavedPlay[] {
+    const rows = this.db.prepare(`SELECT ${PLAY_COLUMNS} ORDER BY p.estimated_start`).all() as unknown as PlayRow[];
+    return rows.map((r) => ({
+      play: JSON.parse(r.engine_json) as Play,
+      channel: r.channel,
+      stream:
+        r.stream_id !== null && r.twitch_user_id !== null && r.stream_started_at !== null
+          ? { id: r.stream_id, userId: r.twitch_user_id, startedAt: r.stream_started_at }
+          : null,
+      videoId: r.vod_status === "found" ? r.video_id : null,
+      edits: r.edits_json === null ? null : (JSON.parse(r.edits_json) as PlayEdits),
+      vodOffsetAdjustSec: r.vod_offset_adjust_sec,
+      reviewStatus: r.review_status,
+      reviewNote: r.review_note,
+      scrobbledAt: r.scrobbled_at,
+      deletedAt: r.deleted_at,
+    }));
+  }
+
+  /** Add plays that aren't here yet, all or none. Existing plays are never changed. */
+  importPlays(saved: readonly SavedPlay[]): { added: number; skipped: number } {
+    const exists = this.db.prepare("SELECT 1 FROM plays WHERE id = ?");
+    const review = this.db.prepare(
+      `UPDATE plays SET edits_json = ?, vod_offset_adjust_sec = ?, review_status = ?, review_note = ?, scrobbled_at = ?, deleted_at = ? WHERE id = ?`,
+    );
+    let added = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (const s of saved) {
+        if (exists.get(s.play.id) !== undefined) continue;
+        this.upsertPlay(s.play, {
+          ...(s.channel !== null && { channel: s.channel }),
+          ...(s.stream && { stream: { ...s.stream, login: s.channel ?? "" } }),
+        });
+        const edits = s.edits && Object.keys(s.edits).length > 0 ? JSON.stringify(s.edits) : null;
+        review.run(edits, s.vodOffsetAdjustSec, s.reviewStatus, s.reviewNote, s.scrobbledAt, s.deletedAt, s.play.id);
+        if (s.stream && !this.getVod(s.stream.id)) {
+          const vod = { streamId: s.stream.id, userId: s.stream.userId, attempts: 1, checkedAt: this.now() };
+          this.setVod(s.videoId === null ? { ...vod, status: "none" } : { ...vod, status: "found", videoId: s.videoId });
+        }
+        added++;
+      }
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return { added, skipped: saved.length - added };
   }
 
   /** Possible duplicates by play id. Deleted and rejected plays are left out. */
