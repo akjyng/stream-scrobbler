@@ -16,7 +16,7 @@ export interface AppSettings extends PlaySettings {
   readonly clipLengthSec?: number;
   /** Send approved plays to Last.fm without pressing the button (SPEC §6). */
   readonly autoScrobble: boolean;
-  /** What the review page shows. Covers also send each song's artist and title to Apple. */
+  /** What the review page shows. Covers also send each song's artist and title to Apple, and to Deezer if Apple has no cover. */
   readonly showArtwork: boolean;
   readonly showChannel: boolean;
   readonly showVodNote: boolean;

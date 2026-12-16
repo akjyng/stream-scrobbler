@@ -89,6 +89,10 @@ const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE artwork_cache (lookup_key TEXT PRIMARY KEY, url TEXT, fetched_at INTEGER NOT NULL);
   `,
+  // 6: a second cover source was added: look again for covers the first didn't have
+  `
+  DELETE FROM artwork_cache WHERE url IS NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

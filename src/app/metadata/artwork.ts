@@ -17,6 +17,51 @@ export interface ArtworkSource {
   lookupArtwork(query: ArtworkQuery, signal: AbortSignal): Promise<string | undefined>;
 }
 
+/** "A, B & C" and "A feat. B" → "a": services credit guests differently. */
+const mainArtist = (artist: string) => normaliseText(artist.split(/,|;|&|\+|\s(?:feat\.?|ft\.?|featuring|and|x|with)\s/i)[0] ?? artist);
+
+export interface CoverCandidate {
+  readonly artist: string;
+  readonly title: string;
+  readonly album: string | undefined;
+  readonly url: string | undefined;
+}
+
+/** The cover of the same song by the same main artist, from the play's album if possible. */
+export function pickCover(query: ArtworkQuery, candidates: readonly CoverCandidate[]): string | undefined {
+  const title = normaliseText(query.title);
+  const artist = mainArtist(query.artist);
+  const album = normaliseText(query.album ?? "");
+  const same = candidates.filter((c) => c.url !== undefined && normaliseText(c.title) === title && mainArtist(c.artist) === artist);
+  return (same.find((c) => album !== "" && normaliseText(c.album ?? "") === album) ?? same[0])?.url;
+}
+
+/** `url` if it is an https address on `domain`'s subdomains. The page only loads covers from these. */
+export function coverOn(domain: string, url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const u = new URL(url);
+  return u.protocol === "https:" && u.hostname.endsWith(`.${domain}`) ? u.href : undefined;
+}
+
+/** Asks each source in turn until one has a cover. */
+export class FallbackArtwork implements ArtworkSource {
+  constructor(private readonly sources: readonly ArtworkSource[]) {}
+
+  async lookupArtwork(query: ArtworkQuery, signal: AbortSignal): Promise<string | undefined> {
+    const errors: unknown[] = [];
+    for (const source of this.sources) {
+      try {
+        const url = await source.lookupArtwork(query, signal);
+        if (url !== undefined) return url;
+      } catch (e) {
+        errors.push(e);
+      }
+    }
+    if (errors.length > 0) throw errors[0]; // not a miss: a source couldn't answer
+    return undefined;
+  }
+}
+
 const SPACING_MS = 4000;
 const TIMEOUT_MS = 8000;
 const ERROR_PAUSE_MS = 5 * 60_000;

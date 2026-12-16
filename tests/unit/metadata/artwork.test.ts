@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../../../src/app/db/database.js";
 import { Repository } from "../../../src/app/db/repository.js";
-import { ArtworkLookup, type ArtworkSource } from "../../../src/app/metadata/artwork.js";
+import { ArtworkLookup, FallbackArtwork, type ArtworkSource } from "../../../src/app/metadata/artwork.js";
+import { DeezerSource } from "../../../src/app/metadata/deezer.js";
 import { ItunesSource } from "../../../src/app/metadata/itunes.js";
 
 const ART = "https://is1-ssl.mzstatic.com/image/thumb/Music/a/b.jpg/100x100bb.jpg";
@@ -32,6 +33,53 @@ describe("ItunesSource.lookupArtwork", () => {
       expect(await itunes([result({ artworkUrl100 })]).lookupArtwork(song, signal())).toBeUndefined();
     },
   );
+});
+
+describe("DeezerSource.lookupArtwork", () => {
+  const COVER = "https://cdn-images.dzcdn.net/images/cover/121c/250x250-000000-80-0-0.jpg";
+  const track = (over: object = {}) => ({ title: "Phases", artist: { name: "PRETTYMUCH" }, album: { title: "Phases", cover_medium: COVER }, ...over });
+  const deezer = (body: object) => new DeezerSource(() => Promise.resolve(new Response(JSON.stringify(body))));
+  const query = { artist: "PRETTYMUCH", title: "Phases" };
+
+  it("returns the matching song's cover, preferring the album the play names", async () => {
+    const single = COVER.replace("121c", "999s");
+    const src = deezer({ data: [track({ album: { title: "Single", cover_medium: single } }), track()] });
+    expect(await src.lookupArtwork(query, signal())).toBe(single);
+    expect(await src.lookupArtwork({ ...query, album: "Phases" }, signal())).toBe(COVER);
+  });
+
+  it("ignores covers by others, and images from elsewhere", async () => {
+    expect(await deezer({ data: [track({ artist: { name: "Chiptune Punks" } })] }).lookupArtwork(query, signal())).toBeUndefined();
+    expect(await deezer({ data: [track({ album: { title: "Phases", cover_medium: "https://evil.example/a.jpg" } })] }).lookupArtwork(query, signal())).toBeUndefined();
+    expect(await deezer({ data: [track({ album: { title: "Phases", cover_medium: "" } })] }).lookupArtwork(query, signal())).toBeUndefined();
+  });
+
+  it("treats Deezer's errors, which come with HTTP 200, as errors and not as a miss", async () => {
+    await expect(deezer({ error: { type: "Exception", message: "Quota limit exceeded", code: 4 } }).lookupArtwork(query, signal())).rejects.toThrow(/Quota/);
+  });
+});
+
+describe("FallbackArtwork", () => {
+  const source = (answer: string | undefined | Error): ArtworkSource & { asked: number } => ({
+    asked: 0,
+    lookupArtwork() {
+      this.asked += 1;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+  });
+
+  it("asks the next source only when the one before has nothing", async () => {
+    const second = source("b");
+    expect(await new FallbackArtwork([source("a"), second]).lookupArtwork(song, signal())).toBe("a");
+    expect(second.asked).toBe(0);
+    expect(await new FallbackArtwork([source(undefined), second]).lookupArtwork(song, signal())).toBe("b");
+    expect(await new FallbackArtwork([source(undefined), source(undefined)]).lookupArtwork(song, signal())).toBeUndefined();
+  });
+
+  it("still asks the next source after an error, but doesn't call that a miss", async () => {
+    expect(await new FallbackArtwork([source(new Error("429")), source("b")]).lookupArtwork(song, signal())).toBe("b");
+    await expect(new FallbackArtwork([source(new Error("429")), source(undefined)]).lookupArtwork(song, signal())).rejects.toThrow("429");
+  });
 });
 
 function setup(answer: (n: number) => string | undefined | Error) {
