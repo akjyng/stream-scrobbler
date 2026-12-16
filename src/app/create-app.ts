@@ -10,6 +10,7 @@ import { dailyCapFor, loadAppSettings } from "./app-settings.js";
 import { originChecker, type AppConfig } from "./config.js";
 import { openDatabase } from "./db/database.js";
 import { Repository } from "./db/repository.js";
+import { ArtworkLookup } from "./metadata/artwork.js";
 import { DurationLookup } from "./metadata/duration-lookup.js";
 import { ItunesSource } from "./metadata/itunes.js";
 import { RecognitionPipeline } from "./pipeline.js";
@@ -155,6 +156,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.uiDir !== undefined && { uiDir: deps.uiDir }),
     ...(vods && { vods }),
     lastfm,
+    artwork: new ArtworkLookup(new ItunesSource(deps.fetch), repo),
     catalogue: new LocalCatalogue({
       dataDir: config.dataDir,
       host,

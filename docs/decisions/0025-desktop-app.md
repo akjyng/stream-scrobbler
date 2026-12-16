@@ -22,4 +22,6 @@ review page. Closing the window hides it. API keys stay in a `.env` file in the 
 - npm may not exist on the user's computer, so providers are installed by copying. Those with
   dependencies of their own are refused with a clear message.
 - The program is unsigned, so Windows may warn on first run. Updates are manual.
+- The page's header is the title bar. Windows draws its own minimise, maximise and close buttons
+  over it, so snapping and accessibility keep working, which hand-made buttons would lose.
 - The window is sandboxed, can't leave the local page, and opens other links in the browser.

@@ -100,7 +100,11 @@ app another way, run `npm run build:ui` once.
 - **Providers** activates a provider, tests it (one request), edits its settings, and
   installs providers listed as available.
   Secrets are never shown again once saved; leave the field blank to keep the stored one.
-- **Settings** changes capture, confirmation and timing settings.
+- **Settings** changes capture, confirmation and timing settings. Under *Display* you can turn
+  off album covers, the Twitch channel and the "music may be silent" note.
+
+Album covers come from Apple's iTunes Search API, which receives each song's artist and title;
+the images load from Apple's servers. Turn covers off to stop both.
 
 The page refreshes every few seconds while it's open.
 

@@ -49,6 +49,7 @@ export interface Play {
   deleted: boolean;
   reviewNote: string | null;
   scrobbledAt: number | null;
+  artworkUrl?: string | null;
 }
 
 export interface ScrobbleRun {
@@ -106,7 +107,7 @@ export interface AvailableProvider {
   installed: boolean;
 }
 
-export type AppSettings = Record<string, number | Record<string, number>>;
+export type AppSettings = Record<string, number | boolean | Record<string, number>>;
 
 export const api = {
   status: () => call<Status>("GET", "/api/status"),

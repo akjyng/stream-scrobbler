@@ -20,4 +20,5 @@ await build({
   logLevel: "warning",
 });
 for (const f of ["index.html", "style.css"]) cpSync(`src/ui/${f}`, `${out}/${f}`);
+cpSync("extension/icons/icon.svg", `${out}/icon.svg`);
 console.log(`review page built in ${out}`);

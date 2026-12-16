@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
+import type { ArtworkLookup } from "./metadata/artwork.js";
 import type { LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
@@ -29,6 +30,8 @@ export interface ServerDeps {
   /** Folder with the built review page (index.html, app.js, …). */
   readonly uiDir?: string;
   readonly lastfm?: LastfmService;
+  /** Album covers for the review page. */
+  readonly artwork?: Pick<ArtworkLookup, "get">;
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
 }
@@ -69,7 +72,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 // The page may be framed by the extension's side panel, so no X-Frame-Options.
 const PAGE_CSP =
-  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
+  "default-src 'self'; img-src 'self' data: https://*.mzstatic.com; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
   "frame-ancestors 'self' chrome-extension: moz-extension:; base-uri 'none'; form-action 'none'";
 
 function hostName(host: string | undefined): string {
@@ -260,13 +263,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get("/api/plays", (req, reply) => {
     const q = playsQuery.safeParse(req.query);
     if (!q.success) return badRequest(reply, zodMessage(q.error));
-    return repo.listPlays(
+    const settings = loadAppSettings(repo);
+    const plays = repo.listPlays(
       {
         ...(q.data.filter !== undefined && { filter: q.data.filter }),
         ...(q.data.limit !== undefined && { limit: q.data.limit }),
       },
-      loadAppSettings(repo),
+      settings,
     );
+    return plays.map((p) => ({ ...p, artworkUrl: settings.showArtwork ? (deps.artwork?.get(p) ?? null) : null }));
   });
 
   app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {

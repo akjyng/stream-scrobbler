@@ -402,6 +402,17 @@ export class Repository {
       )
       .run(key, durationSec ?? null, at);
   }
+
+  getCachedArtwork(key: string): { url: string | null; fetchedAt: number } | undefined {
+    const row = this.db.prepare("SELECT url, fetched_at FROM artwork_cache WHERE lookup_key = ?").get(key) as { url: string | null; fetched_at: number } | undefined;
+    return row && { url: row.url, fetchedAt: row.fetched_at };
+  }
+
+  setCachedArtwork(key: string, url: string | null, at: number): void {
+    this.db
+      .prepare("INSERT INTO artwork_cache (lookup_key, url, fetched_at) VALUES (?, ?, ?) ON CONFLICT (lookup_key) DO UPDATE SET url = excluded.url, fetched_at = excluded.fetched_at")
+      .run(key, url, at);
+  }
 }
 
 function vodInfo(row: PlayRow, elapsed: number | null, timing: StreamTimingSettings): VodInfo | null {

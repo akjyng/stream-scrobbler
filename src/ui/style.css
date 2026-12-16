@@ -1,12 +1,31 @@
-:root { --fg: #1d1d1f; --muted: #666; --line: #ddd; --ok: #1d6b2f; --warn: #8a5a00; --bad: #a32020; --accent: #3b5bdb; --bg: #fff; --row: #fafafa; }
+:root { --fg: #1d1d1f; --muted: #666; --line: #ddd; --ok: #1d6b2f; --warn: #8a5a00; --bad: #a32020; --accent: #3b5bdb; --bg: #fff; --row: #fafafa; --bar: #f3f3f5; --thumb: #c4c4ca; }
 @media (prefers-color-scheme: dark) {
-  :root { --fg: #e8e8e8; --muted: #a0a0a0; --line: #3a3a3a; --ok: #6fcf86; --warn: #e0b050; --bad: #ff7b7b; --accent: #8ca2ff; --bg: #161616; --row: #1f1f1f; }
+  :root { --fg: #e8e8e8; --muted: #a0a0a0; --line: #3a3a3a; --ok: #6fcf86; --warn: #e0b050; --bad: #ff7b7b; --accent: #8ca2ff; --bg: #161616; --row: #1f1f1f; --bar: #1f1f1f; --thumb: #4a4a4a; }
 }
 * { box-sizing: border-box; }
-body { font: 14px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 64rem; padding: 0 1rem 3rem; }
+body { font: 14px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0; }
+#app { display: flex; flex-direction: column; height: 100vh; }
+.page { margin: 0 auto; max-width: 64rem; padding: 0 1rem 3rem; }
 h1 { font-size: 1.15rem; margin: 0; }
 h3 { margin: 0; font-size: 1rem; }
-.top { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+/* The header doubles as the desktop window's title bar: it moves the window, and leaves room for
+   the window buttons, which the desktop app draws over its right end. */
+.top {
+  display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; min-height: 48px; flex: none; user-select: none;
+  padding: .35rem calc(100vw - env(titlebar-area-width, 100vw) + 1rem) .35rem 1rem; background: var(--bar); border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag; app-region: drag;
+}
+.top button { -webkit-app-region: no-drag; app-region: no-drag; }
+.top nav { margin-left: .8rem; }
+.logo { display: block; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; }
+/* Slim scrollbar in the page's own colours. Firefox only knows the standard properties. */
+.scroll::-webkit-scrollbar { width: 12px; }
+.scroll::-webkit-scrollbar-track { background: transparent; }
+.scroll::-webkit-scrollbar-thumb { background: var(--thumb); border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; }
+.scroll::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+@supports not selector(::-webkit-scrollbar) { .scroll { scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; } }
+a { color: var(--accent); }
 button { font: inherit; padding: .3rem .7rem; border: 1px solid var(--line); background: var(--row); color: var(--fg); border-radius: 6px; cursor: pointer; }
 button:hover { border-color: var(--muted); }
 button.selected { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -21,15 +40,25 @@ nav { display: flex; flex-wrap: wrap; gap: .35rem; }
 .message { padding: .4rem .6rem; background: var(--row); border-left: 3px solid var(--accent); }
 .empty { color: var(--muted); padding: 1rem 0; }
 .plays { list-style: none; padding: 0; margin: 0; }
-.play { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: .75rem; padding: .6rem; border-bottom: 1px solid var(--line); }
+.play { display: grid; grid-template: "cover what when" auto "cover what actions" 1fr / 64px minmax(0, 1fr) auto; gap: .35rem .85rem; padding: .75rem .6rem; border-bottom: 1px solid var(--line); }
+.play.no-cover { grid-template: "what when" auto "what actions" 1fr / minmax(0, 1fr) auto; }
+.cover { grid-area: cover; width: 64px; height: 64px; border-radius: 6px; object-fit: cover; background: var(--line); }
+.cover.none { display: grid; place-items: center; font-size: 1.6rem; color: var(--muted); }
+.what { grid-area: what; overflow-wrap: anywhere; }
+.title { font-size: 1.05rem; }
+.channel { color: var(--fg); }
 .play:nth-child(odd) { background: var(--row); }
 .play.editing { display: block; }
-.when { display: flex; flex-direction: column; }
+.when { grid-area: when; display: flex; flex-direction: column; align-items: end; text-align: right; font-variant-numeric: tabular-nums; }
 .meta { font-size: .9em; color: var(--muted); }
 .eligibility { font-size: .85em; }
 .badge { font-size: .8em; padding: 0 .35rem; border: 1px solid currentColor; border-radius: 4px; margin-left: .25rem; }
 .edited { text-decoration: underline dotted; }
 .actions { display: flex; flex-wrap: wrap; gap: .35rem; align-items: start; }
+.play > .actions { grid-area: actions; align-self: end; justify-content: flex-end; }
+.switch { flex-direction: row; gap: .6rem; align-items: start; cursor: pointer; }
+.switch input { margin: .2rem 0 0; accent-color: var(--accent); }
+.switch small { display: block; font-weight: normal; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem 1rem; margin-bottom: .5rem; }
 label { display: flex; flex-direction: column; gap: .15rem; font-weight: 600; font-size: .9em; }
 input, select { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
@@ -37,7 +66,11 @@ input[type="checkbox"] { width: auto; align-self: start; }
 .provider { border: 1px solid var(--line); border-radius: 8px; padding: .8rem; margin: .8rem 0; }
 .settings { display: flex; flex-direction: column; gap: .7rem; max-width: 34rem; margin-top: .6rem; }
 .field { display: flex; flex-direction: column; gap: .15rem; }
-@media (max-width: 40rem) { .play { grid-template-columns: 1fr; } }
+@media (max-width: 40rem) {
+  .play { grid-template: "cover what when" auto "actions actions actions" auto / 48px minmax(0, 1fr) auto; }
+  .play.no-cover { grid-template: "what when" auto "actions actions" auto / minmax(0, 1fr) auto; }
+  .cover { width: 48px; height: 48px; }
+}
 h2 { font-size: 1.05rem; margin: 1.2rem 0 .3rem; }
 .note { font-size: .85em; }
 .scrobble-bar { margin: .5rem 0; }

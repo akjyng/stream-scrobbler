@@ -94,7 +94,7 @@ beforeEach(async () => {
       return Promise.resolve({ ok: true as const, id: "extra" });
     },
   };
-  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue });
+  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -112,6 +112,7 @@ beforeEach(async () => {
 
   await page?.close();
   page = await browser.newPage();
+  await page.route("https://*.mzstatic.com/**", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' }));
   await page.goto(baseUrl);
 });
 
@@ -134,6 +135,22 @@ describe("review page: plays", () => {
     const link = row("Song a").getByRole("link", { name: /VOD at/ });
     expect(await link.getAttribute("href")).toMatch(/^https:\/\/www\.twitch\.tv\/videos\/777\?t=/);
     expect(await row("Song b").textContent()).toContain("no stream data");
+  });
+
+  it("shows the cover, or a placeholder, and hides covers, channel and note on request", async () => {
+    await expect.poll(() => row("Song a").locator("img.cover, .cover.none").count()).toBe(1);
+    await expect.poll(() => row("Song b").locator(".cover.none").count()).toBe(1);
+    expect(await row("Song a").textContent()).toContain("chan");
+    expect(await row("Song a").textContent()).toContain("music may be silent");
+
+    await ui().getByRole("button", { name: "Settings" }).click();
+    for (const name of [/Album covers/, /Twitch channel/, /Music may be silent/]) await ui().getByRole("checkbox", { name }).uncheck();
+    await expect.poll(() => loadAppSettings(repo)).toMatchObject({ showArtwork: false, showChannel: false, showVodNote: false });
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await expect.poll(() => row("Song a").locator(".cover").count()).toBe(0);
+    expect(await row("Song a").locator(".channel").count()).toBe(0);
+    expect(await row("Song a").textContent()).not.toContain("music may be silent");
+    expect(await row("Song a").getByRole("link", { name: /VOD at/ }).getAttribute("title")).toContain("may be silent");
   });
 
   it("shows single-match plays under Unconfirmed", async () => {
