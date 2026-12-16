@@ -11,6 +11,11 @@ export interface Eligibility {
 const MIN_TRACK_SEC = 30;
 const ALWAYS_ENOUGH_SEC = 240;
 
+/** Seconds of a track that must have played for it to count. */
+export function neededSec(durationSec: number): number {
+  return Math.min(Math.ceil(durationSec / 2), ALWAYS_ENOUGH_SEC);
+}
+
 export function scrobbleEligibility(play: { readonly durationSec: number | undefined; readonly playedSec: number }): Eligibility {
   const { durationSec, playedSec } = play;
   if (durationSec === undefined) {
@@ -19,8 +24,7 @@ export function scrobbleEligibility(play: { readonly durationSec: number | undef
       : { eligible: false, reason: `duration unknown; heard ${String(playedSec)} s, needs ${String(ALWAYS_ENOUGH_SEC)} s (4 minutes)` };
   }
   if (durationSec <= MIN_TRACK_SEC) return { eligible: false, reason: `track is ${String(MIN_TRACK_SEC)} s or shorter (Last.fm needs over ${String(MIN_TRACK_SEC)} s)` };
-  const half = Math.ceil(durationSec / 2);
-  const needed = Math.min(half, ALWAYS_ENOUGH_SEC);
+  const needed = neededSec(durationSec);
   const dur = String(Math.round(durationSec));
   if (playedSec >= needed) return { eligible: true, reason: `heard ${String(playedSec)} s of ${dur} s (needs ${String(needed)} s)` };
   const why = needed === ALWAYS_ENOUGH_SEC ? "4 minutes" : "half the track";

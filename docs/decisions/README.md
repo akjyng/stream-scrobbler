@@ -31,3 +31,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0023 | [Review page security](0023-review-page-security.md) | Accepted |
 | 0024 | [Scrobble each play at most once](0024-scrobble-at-most-once.md) | Accepted |
 | 0025 | [Windows desktop app with a tray icon](0025-desktop-app.md) | Accepted |
+| 0026 | [Fewer clips once a song is confirmed](0026-fewer-clips-once-confirmed.md) | Accepted |

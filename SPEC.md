@@ -358,6 +358,17 @@ key, implied start within tolerance) reopens it rather than creating a duplicate
 covers a play closed too early, typically because the reported duration was wrong. A play
 reopened after a duration close stops using its duration for closing.
 
+**Spacing clips out.** Until a song is confirmed, clips come every `captureIntervalSec`. After a
+match of a confirmed play with a known length and position, the app's answer includes
+`nextClipAt`, and the extension waits until then:
+- if the song hasn't yet played long enough to scrobble (§6), when the next clip would show
+  that it has;
+- otherwise, 2 s after the song should end.
+
+The wait is never shorter than `captureIntervalSec` and never longer than
+`confirmedIntervalSec` (default 75 s) or `playGapSec` less the clip length. The cap limits how
+late a new song is noticed when the current one is skipped. A miss returns to the normal interval.
+
 **Estimates on a play.**
 - `estimatedStart` is the median implied start of its observations. That is robust to one
   bad offset.
@@ -550,6 +561,7 @@ settings in SQLite (editable in the UI, including per-provider settings):
 | Setting | Default |
 |---|---|
 | `captureIntervalSec` | 30 |
+| `confirmedIntervalSec` | 75 |
 | `clipLengthSec` | 10 |
 | `minConfirmations` | 2 |
 | `startToleranceSec` | 10 |

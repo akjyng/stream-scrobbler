@@ -131,6 +131,11 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(vods && { vods }),
     durations: new DurationLookup([new ItunesSource(deps.fetch)], repo),
     playSettings: () => loadAppSettings(repo),
+    clipSpacing: () => {
+      const settings = loadAppSettings(repo);
+      // The provider may need a longer interval than the setting.
+      return { ...settings, captureIntervalSec: host.captureConfig()?.captureIntervalSec ?? settings.captureIntervalSec };
+    },
     ...(deps.log && { log: deps.log }),
   });
 

@@ -5,6 +5,8 @@ import type { Repository } from "./db/repository.js";
 
 export interface AppSettings extends PlaySettings {
   readonly captureIntervalSec: number;
+  /** Longest time between clips while a confirmed song plays (SPEC §4). */
+  readonly confirmedIntervalSec: number;
   /** Viewer latency: how far behind the broadcast you hear the stream (SPEC §5). */
   readonly streamLatencySec: number;
   /** Added to every VOD position; negative lands just before the song. */
@@ -22,6 +24,7 @@ export interface AppSettings extends PlaySettings {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   captureIntervalSec: 30,
+  confirmedIntervalSec: 75,
   minConfirmations: 2,
   startToleranceSec: 10,
   playGapSec: 90,
@@ -36,6 +39,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 
 export const appSettingsSchema = z.strictObject({
   captureIntervalSec: z.number().min(5).max(3600).optional(),
+  confirmedIntervalSec: z.number().min(5).max(3600).optional(),
   clipLengthSec: z.number().min(1).max(60).optional(),
   minConfirmations: z.number().int().min(1).max(10).optional(),
   startToleranceSec: z.number().min(1).max(120).optional(),

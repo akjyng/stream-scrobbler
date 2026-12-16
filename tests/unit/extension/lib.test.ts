@@ -67,6 +67,7 @@ describe("interpretClipResponse", () => {
   it.each([
     [200, { outcome: "match", play: { artist: "A", title: "T", confirmed: true } }, { kind: "ok", outcome: "match", label: "A – T" }],
     [200, { outcome: "match", play: { artist: "A", title: "T", confirmed: false } }, { kind: "ok", outcome: "match", label: "A – T (unconfirmed)" }],
+    [200, { outcome: "match", nextClipAt: 9000, play: { artist: "A", title: "T", confirmed: true } }, { kind: "ok", outcome: "match", label: "A – T", nextAt: 9000 }],
     [200, { outcome: "no-match" }, { kind: "ok", outcome: "no-match" }],
     [200, { outcome: "no-match", stream: "offline" }, { kind: "ok", outcome: "no-match", label: "channel appears offline" }],
     [200, { outcome: "skipped", detail: "paused: quota", retryAt: 5000 }, { kind: "wait", until: 5000, detail: "paused: quota" }],
@@ -85,6 +86,12 @@ describe("nextCaptureDelayMs", () => {
   const now = 100_000;
   it("waits the interval minus the clip length after a normal clip", () => {
     expect(nextCaptureDelayMs({ kind: "ok", outcome: "no-match" }, { intervalSec: 30, clipLengthSec: 10, now, failures: 0 })).toBe(20_000);
+  });
+  it("waits longer when the app says the next clip isn't needed yet, within limits", () => {
+    const d = (nextAt: number) => nextCaptureDelayMs({ kind: "ok", outcome: "match", nextAt }, { intervalSec: 30, clipLengthSec: 10, now, failures: 0 });
+    expect(d(now + 65_000)).toBe(65_000);
+    expect(d(now - 1)).toBe(20_000);
+    expect(d(now + 86_400_000)).toBe(300_000);
   });
   it("waits until retryAt when told to wait, at least 5 s", () => {
     expect(nextCaptureDelayMs({ kind: "wait", until: now + 60_000, detail: "" }, { intervalSec: 30, clipLengthSec: 10, now, failures: 0 })).toBe(60_000);

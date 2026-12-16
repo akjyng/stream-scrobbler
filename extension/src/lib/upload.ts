@@ -35,7 +35,7 @@ export function buildClipRequest(options: {
 }
 
 export type ClipVerdict =
-  | { readonly kind: "ok"; readonly outcome: "match" | "no-match" | "error"; readonly label?: string }
+  | { readonly kind: "ok"; readonly outcome: "match" | "no-match" | "error"; readonly label?: string; readonly nextAt?: number }
   /** The app skipped the clip (paused, no provider, limit): wait before the next one. */
   | { readonly kind: "wait"; readonly until: number | undefined; readonly detail: string }
   /** Something went wrong that may pass: back off. */
@@ -55,7 +55,7 @@ export function interpretClipResponse(status: number, body: unknown): ClipVerdic
     case "match": {
       const play = isObj(body.play) ? body.play : undefined;
       const label = play ? `${str(play.artist) ?? "?"} – ${str(play.title) ?? "?"}${play.confirmed === true ? "" : " (unconfirmed)"}` : undefined;
-      return { kind: "ok", outcome: "match", ...(label !== undefined && { label }) };
+      return { kind: "ok", outcome: "match", ...(label !== undefined && { label }), ...(typeof body.nextClipAt === "number" && { nextAt: body.nextClipAt }) };
     }
     case "no-match":
       return { kind: "ok", outcome: "no-match", ...(body.stream === "offline" && { label: "channel appears offline" }) };
@@ -78,8 +78,10 @@ export function nextCaptureDelayMs(
   ctx: { readonly intervalSec: number; readonly clipLengthSec: number; readonly now: number; readonly failures: number },
 ): number {
   switch (verdict.kind) {
-    case "ok":
-      return Math.max(0, (ctx.intervalSec - ctx.clipLengthSec) * 1000);
+    case "ok": {
+      const normal = Math.max(0, (ctx.intervalSec - ctx.clipLengthSec) * 1000);
+      return verdict.nextAt === undefined ? normal : Math.min(MAX_BACKOFF_MS, Math.max(normal, verdict.nextAt - ctx.now));
+    }
     case "wait":
       return verdict.until === undefined ? DEFAULT_WAIT_MS : Math.max(MIN_WAIT_MS, verdict.until - ctx.now);
     case "retry":
