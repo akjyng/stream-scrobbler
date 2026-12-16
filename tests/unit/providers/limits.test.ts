@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkLimits, effectiveLimits, recordCall, type CallLog } from "../../../src/app/providers/limits.js";
+import { checkLimits, effectiveLimits, limitNotice, recordCall, type CallLog } from "../../../src/app/providers/limits.js";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -18,6 +18,25 @@ describe("effectiveLimits", () => {
   it("treats a user cap of 0 or none as no extra cap", () => {
     expect(effectiveLimits({ minIntervalSec: 15, billing: "free" }, 0).maxPerDay).toBeUndefined();
     expect(effectiveLimits({ minIntervalSec: 15, billing: "free" }, undefined).maxPerDay).toBeUndefined();
+  });
+});
+
+describe("limitNotice", () => {
+  const calls = (n: number) => Array.from({ length: n }, (_, i) => t0 + i * 60_000);
+  const now = t0 + 2 * H;
+  it("says nothing until 80% is used", () => {
+    expect(limitNotice(calls(7), { minIntervalSec: 0, maxPerDay: 10 }, now)).toBeUndefined();
+    expect(limitNotice(calls(50), { minIntervalSec: 0 }, now)).toBeUndefined();
+    expect(limitNotice(calls(8), { minIntervalSec: 0, maxPerDay: 10 }, now)).toEqual({ window: "daily", used: 8, max: 10, until: null });
+  });
+  it("gives the time the next call is allowed", () => {
+    expect(limitNotice(calls(10), { minIntervalSec: 0, maxPerDay: 10 }, now)).toEqual({ window: "daily", used: 10, max: 10, until: t0 + D });
+    // The cap was lowered afterwards: three calls have to age out first.
+    expect(limitNotice(calls(10), { minIntervalSec: 0, maxPerDay: 8 }, now)?.until).toBe(t0 + 2 * 60_000 + D);
+    expect(limitNotice(calls(10), { minIntervalSec: 0, maxPerDay: 10 }, t0 + D)).toMatchObject({ used: 9, until: null });
+  });
+  it("prefers a limit that is used up", () => {
+    expect(limitNotice(calls(9), { minIntervalSec: 0, maxPerHour: 9, maxPerDay: 10 }, t0 + 30 * 60_000)).toMatchObject({ window: "hourly", until: t0 + H });
   });
 });
 

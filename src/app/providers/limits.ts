@@ -49,6 +49,34 @@ export function checkLimits(log: CallLog, limits: RateLimits, now: number): Limi
   return { allowed: true };
 }
 
+export interface LimitNotice {
+  readonly window: "hourly" | "daily";
+  readonly used: number;
+  readonly max: number;
+  /** When the next call is allowed, if none is left. */
+  readonly until: number | null;
+}
+
+/** Share of a limit that is worth a warning. */
+const NEARLY = 0.8;
+
+/** The limit that is used up, or nearly. One that is used up comes first, then the later to free up. */
+export function limitNotice(log: CallLog, limits: RateLimits, now: number): LimitNotice | undefined {
+  const notices: LimitNotice[] = [];
+  for (const { window, max, span } of [
+    { window: "daily", max: limits.maxPerDay, span: DAY_MS },
+    { window: "hourly", max: limits.maxPerHour, span: HOUR_MS },
+  ] as const) {
+    if (max === undefined) continue;
+    const inWindow = log.filter((t) => t > now - span);
+    if (inWindow.length < max * NEARLY) continue;
+    // With a lowered limit more than one call has to age out.
+    const freeing = inWindow[inWindow.length - max];
+    notices.push({ window, used: inWindow.length, max, until: freeing === undefined ? null : freeing + span });
+  }
+  return notices.sort((a, b) => (b.until ?? 0) - (a.until ?? 0))[0];
+}
+
 /** Record a call at `now`, dropping entries older than a day. */
 export function recordCall(log: CallLog, now: number): CallLog {
   return [...log.filter((t) => t > now - DAY_MS), now];

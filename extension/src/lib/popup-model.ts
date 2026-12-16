@@ -4,7 +4,9 @@ export type AppState =
   | { readonly kind: "unknown" }
   | { readonly kind: "unreachable"; readonly url: string }
   | { readonly kind: "bad-token" }
-  | { readonly kind: "ok"; readonly provider: string | null; readonly providerState: string; readonly toReview: number };
+  | { readonly kind: "ok"; readonly provider: string | null; readonly providerState: string; readonly toReview: number;
+      /** Set when the provider's request limit is used up, or nearly. */
+      readonly limit?: { readonly used: number; readonly max: number; readonly reached: boolean } };
 
 export interface PopupInput {
   readonly hasToken: boolean;
@@ -35,6 +37,10 @@ function appLine(input: PopupInput): PopupView["app"] {
       return { text: "The app rejected the pairing token: copy it again into settings (⚙).", tone: "bad" };
     case "ok":
       if (a.provider === null) return { text: "Connected · no recognition provider active", tone: "warn" };
+      if (a.providerState === "ready" && a.limit) {
+        const { used, max, reached } = a.limit;
+        return { text: reached ? `${a.provider} reached its limit of ${String(max)} requests: songs aren't recognised for now. See the review page.` : `Connected · ${a.provider} used ${String(used)} of ${String(max)} requests`, tone: "warn" };
+      }
       return { text: `Connected · ${a.provider} ${a.providerState}`, tone: a.providerState === "ready" ? "ok" : "warn" };
   }
 }

@@ -141,6 +141,10 @@ provider. Images load from those services' servers. Turn covers off to stop all 
 Once a song is confirmed, clips are taken less often (at most 75 s apart instead of 30), which
 saves recognition requests. Change it with *Interval once confirmed* under **Settings**.
 
+The page warns you from 80% of the daily request limit, and says when recognition continues once it's
+used up. AudD is limited to 100 requests in 24 hours unless you set another cap under **Settings**. The
+app can't see how many requests your AudD plan has left.
+
 The page refreshes every few seconds while it's open.
 
 ## The browser extension

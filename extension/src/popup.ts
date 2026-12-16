@@ -36,11 +36,18 @@ async function appState(appUrl: string, token: string): Promise<AppState> {
     const res = await fetch(new URL("/api/status", appUrl), { headers });
     if (res.status === 401) return { kind: "bad-token" };
     if (!res.ok) return { kind: "unreachable", url: appUrl };
-    const status = (await res.json()) as { provider?: { active?: string | null; state?: string } };
+    const status = (await res.json()) as { provider?: { active?: string | null; state?: string; limit?: { used: number; max: number; until: number | null } } };
     const plays = await fetch(new URL("/api/plays?filter=pending&limit=100", appUrl), { headers })
       .then((r) => (r.ok ? (r.json() as Promise<unknown[]>) : []))
       .catch(() => []);
-    return { kind: "ok", provider: status.provider?.active ?? null, providerState: status.provider?.state ?? "unknown", toReview: plays.length };
+    const limit = status.provider?.limit;
+    return {
+      kind: "ok",
+      provider: status.provider?.active ?? null,
+      providerState: status.provider?.state ?? "unknown",
+      toReview: plays.length,
+      ...(limit && { limit: { used: limit.used, max: limit.max, reached: limit.until !== null } }),
+    };
   } catch {
     return { kind: "unreachable", url: appUrl };
   }

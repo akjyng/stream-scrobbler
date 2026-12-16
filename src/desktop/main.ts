@@ -117,7 +117,7 @@ function state(running: App): TrayState {
   return {
     pending: running.repo.listPlays({ filter: "pending", limit: 1000 }).length,
     approved: running.repo.listPlays({ filter: "approved", limit: 1000 }).length,
-    provider: { active: status.active, state: status.state },
+    provider: { active: status.active, state: status.limit && status.limit.until !== null ? "request limit reached" : status.state },
     lastfmConnected: running.lastfm.status().connected,
     openAtLogin: startup.isEnabled(),
     update: running.updates.status().latest,

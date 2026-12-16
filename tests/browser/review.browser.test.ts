@@ -43,6 +43,7 @@ let host: ProviderHost;
 let baseUrl: string;
 let close: (() => Promise<void>) | undefined;
 let latestVersion: string | null = null;
+let dailyCap: number | undefined;
 let scrobbled: ScrobbleItem[] = [];
 const fakeLastfm: LastfmApi = {
   authUrl: (cb) => `https://www.last.fm/api/auth/?api_key=K&cb=${encodeURIComponent(cb)}`,
@@ -81,7 +82,7 @@ beforeEach(async () => {
     loaded: [{ status: "loaded", packageName: "@stream-scrobbler/provider-fake", source: "bundled", provider: fake }],
     active: "fake", settingsStore: repo.providerSettings, usageStore: repo.usageStore, env: {},
     fetch: () => Promise.reject(new Error("offline")),
-    capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => undefined,
+    capturePrefs: () => ({ captureIntervalSec: loadAppSettings(repo).captureIntervalSec }), userDailyCap: () => dailyCap,
   });
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
   // The port is only known after listen; the page's own origin must be allowed, as in the real app.
@@ -210,6 +211,22 @@ describe("review page: plays", () => {
     expect(repo.getPlay("lost")?.title).toBe("Song a");
     await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from("nonsense") });
     await expect.poll(() => ui().getByRole("alert").textContent()).toContain("isn't a Livestream Scrobbler backup");
+  });
+
+  it("warns before and at the daily request limit", async () => {
+    repo.providerSettings.set("fake", { apiToken: "t" });
+    dailyCap = 2;
+    const config = host.captureConfig();
+    if (!config) throw new Error("no config");
+    const clip = { pcm: new Int16Array(160), sampleRate: config.sampleRate, channels: config.channels, capturedAt: NOW };
+    await host.recognise(clip);
+    await host.recognise(clip);
+    await ui().reload();
+    await expect.poll(() => ui().getByText(/Not recognising songs: fake has used all 2 requests/).count()).toBe(1);
+    dailyCap = undefined;
+    await ui().reload();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(await ui().getByText(/Not recognising songs/).count()).toBe(0);
   });
 
   it("says when there is a new version, until that one is skipped", async () => {

@@ -92,6 +92,17 @@ describe("ProviderHost: recognition", () => {
     expect(await host.recognise(clip())).toMatchObject({ kind: "skipped", reason: "limit" });
   });
 
+  it("reports a limit that is nearly used up, and whose it is", async () => {
+    const { host, clip, advance } = setup({}, { userDailyCap: () => 5 });
+    for (let i = 0; i < 4; i++) { expect(host.status().limit).toBeUndefined(); await host.recognise(clip()); advance(10_000); }
+    expect(host.status()).toMatchObject({ state: "ready", limit: { used: 4, max: 5, until: null, yours: true } });
+    await host.recognise(clip());
+    expect(host.status().limit).toMatchObject({ used: 5, until: T0 + 24 * 3_600_000 });
+    const own = setup({ manifest: { limits: { minIntervalSec: 10, maxPerDay: 1, billing: "quota" } } }, { userDailyCap: () => 5 });
+    await own.host.recognise(own.clip());
+    expect(own.host.status().limit).toMatchObject({ max: 1, yours: false });
+  });
+
   it("counts usage per provider for calls actually made", async () => {
     const { host, clip, advance } = setup();
     await host.recognise(clip());
