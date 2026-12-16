@@ -29,11 +29,12 @@ async function firefox() {
     entryPoints: { background: "extension/src/firefox/background.ts", content: "extension/src/firefox/content.ts" },
     outdir: out,
     format: "iife",
-    target: "firefox128",
+    target: "firefox140",
   });
-  await build({ ...common, entryPoints: ["extension/src/options.ts", "extension/src/sidepanel.ts", "extension/src/popup.ts"], outdir: out, format: "esm", target: "firefox128" });
+  await build({ ...common, entryPoints: ["extension/src/options.ts", "extension/src/sidepanel.ts", "extension/src/popup.ts"], outdir: out, format: "esm", target: "firefox140" });
   cpSync("extension/manifest.firefox.json", `${out}/manifest.json`);
   for (const f of ["options.html", "sidepanel.html", "popup.html"]) cpSync(`extension/${f}`, `${out}/${f}`);
+  cpSync("extension/icons", `${out}/icons`, { recursive: true });
   console.log(`Firefox extension built in ${out}`);
 }
 

@@ -8,9 +8,9 @@ local app on your machine. The app passes each clip to a pluggable recognition p
 groups repeated detections into one play per song, and keeps everything in a local
 SQLite database.
 
-> Status: early development. Capture (Firefox and Chrome), recognition with AudD, play
-> confirmation, Twitch stream times and VOD links, and the review page work; Last.fm
-> scrobbling is not built yet.
+> Status: early development. Listening in Firefox, recognition with AudD, the review page and
+> Last.fm scrobbling have been used on real streams. Chrome capture is built but has not been
+> tried on a live stream yet.
 
 ## Requirements
 - Node.js 22.13+ (developed on 26; uses the built-in `node:sqlite`) and npm
@@ -86,6 +86,7 @@ The page refreshes every few seconds while it's open.
 ## The browser extension
 ```bash
 npm run build:extension      # builds extension/dist/chrome and extension/dist/firefox
+npm run package:firefox      # also zips the Firefox build for signing (needs `zip`)
 ```
 Clicking the toolbar button opens a small menu: the app's status and active provider, the
 current channel, **Start/Stop listening**, the latest result, and shortcuts to the review page
@@ -93,7 +94,7 @@ and the side panel. The **⚙** button opens the extension's settings: enter the
 (default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
 click **Save and test**.
 
-**Firefox (128 or later)**
+**Firefox (140 or later)**
 1. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick
    `extension/dist/firefox/manifest.json`. A temporary add-on stays loaded until Firefox
    closes.

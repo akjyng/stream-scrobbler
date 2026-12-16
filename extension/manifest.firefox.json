@@ -5,13 +5,24 @@
   "description": "Captures short audio clips from a Twitch tab and sends them to your local Livestream Scrobbler app for song recognition.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "livestream-scrobbler@localhost",
-      "strict_min_version": "128.0"
+      "id": "livestream-scrobbler@akjyng",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent",
+          "browsingActivity"
+        ]
+      }
     }
+  },
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
   },
   "action": {
     "default_title": "Livestream Scrobbler",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": "icons/icon.svg"
   },
   "background": {
     "scripts": [
@@ -35,6 +46,7 @@
   "sidebar_action": {
     "default_panel": "sidepanel.html",
     "default_title": "Livestream Scrobbler",
-    "open_at_install": false
+    "open_at_install": false,
+    "default_icon": "icons/icon.svg"
   }
 }
