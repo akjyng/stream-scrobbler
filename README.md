@@ -117,7 +117,8 @@ app another way, run `npm run build:ui` once.
   installs providers listed as available.
   Secrets are never shown again once saved; leave the field blank to keep the stored one.
 - **Settings** changes capture, confirmation and timing settings. Under *Display* you can turn
-  off album covers, the Twitch channel and the "music may be silent" note.
+  off album covers, the Twitch channel, the "music may be silent" note and the "can scrobble" text
+  (songs that won't scrobble still say why). The desktop app can also be set to start with Windows.
 
 Album covers come from Apple's iTunes Search API, which receives each song's artist and title;
 the images load from Apple's servers. Turn covers off to stop both.

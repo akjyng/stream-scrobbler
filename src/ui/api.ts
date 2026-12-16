@@ -128,6 +128,8 @@ export const api = {
   scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
   availableProviders: () => call<AvailableProvider[]>("GET", "/api/providers/available"),
   installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
+  startup: () => call<{ supported: boolean; enabled: boolean }>("GET", "/api/startup"),
+  setStartup: (enabled: boolean) => call<{ supported: boolean; enabled: boolean }>("PUT", "/api/startup", { enabled }),
   settings: () => call<AppSettings>("GET", "/api/settings"),
   saveSettings: (s: AppSettings) => call<AppSettings>("PUT", "/api/settings", s),
 };

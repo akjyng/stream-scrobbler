@@ -102,6 +102,15 @@ function showWindow(list?: "pending" | "approved"): void {
   void window.loadURL(url);
 }
 
+/** Start with Windows, hidden in the tray. False too when turned off in Task Manager. */
+const startup = {
+  isEnabled: () => {
+    const login = app.getLoginItemSettings({ args: LOGIN_ARGS });
+    return login.openAtLogin && login.executableWillLaunchAtLogin;
+  },
+  setEnabled: (on: boolean) => { app.setLoginItemSettings({ openAtLogin: on, args: LOGIN_ARGS }); },
+};
+
 function state(running: App): TrayState {
   const status = running.host.status();
   return {
@@ -109,7 +118,7 @@ function state(running: App): TrayState {
     approved: running.repo.listPlays({ filter: "approved", limit: 1000 }).length,
     provider: { active: status.active, state: status.state },
     lastfmConnected: running.lastfm.status().connected,
-    openAtLogin: app.getLoginItemSettings({ args: LOGIN_ARGS }).openAtLogin,
+    openAtLogin: startup.isEnabled(),
   };
 }
 
@@ -157,7 +166,7 @@ function trayMenu(running: App): MenuItemConstructorOptions[] {
           type: "checkbox",
           label: item.label,
           checked: item.checked,
-          click: (clicked) => { app.setLoginItemSettings({ openAtLogin: clicked.checked, args: LOGIN_ARGS }); },
+          click: (clicked) => { startup.setEnabled(clicked.checked); },
         };
     }
   });
@@ -173,6 +182,7 @@ async function start(): Promise<void> {
     fetch,
     log,
     uiDir: join(HERE, "ui"),
+    startup,
     installProvider: copyLocalProvider,
     importBundled: (name) =>
       name === "@stream-scrobbler/provider-audd" ? import("@stream-scrobbler/provider-audd") : Promise.reject(new Error(`${name} isn't part of the desktop app`)),
