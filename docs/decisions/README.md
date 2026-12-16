@@ -28,3 +28,6 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0020 | [Default daily cap for providers billed per request](0020-default-daily-cap.md) | Accepted |
 | 0021 | [Firefox support: capture the player element](0021-firefox-capture.md) | Accepted |
 | 0022 | [No muted-segment detection with an app access token](0022-vod-muted-segments.md) | Accepted |
+| 0023 | [Review page security](0023-review-page-security.md) | Accepted |
+| 0024 | [Scrobble each play at most once](0024-scrobble-at-most-once.md) | Accepted |
+| 0025 | [Windows desktop app with a tray icon](0025-desktop-app.md) | Accepted |

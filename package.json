@@ -21,12 +21,15 @@
     "build:extension": "node scripts/build-extension.mjs",
     "package:firefox": "npm run build:extension && cd extension/dist/firefox && zip -qr ../livestream-scrobbler-firefox.zip . -x '*.map'",
     "build:ui": "node scripts/build-ui.mjs",
+    "package:desktop": "node scripts/build-desktop.mjs",
     "test:browser": "BROWSER=1 vitest run --project browser"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "@eslint/js": "10.0.1",
     "@types/chrome": "0.3.10",
     "@types/node": "26.6.12",
+    "electron": "45.8.0",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "playwright": "1.66.0",

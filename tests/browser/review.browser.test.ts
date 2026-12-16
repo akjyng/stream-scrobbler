@@ -151,6 +151,12 @@ describe("review page: plays", () => {
     await expect.poll(() => repo.getPlay("a")?.reviewStatus).toBe("pending");
   });
 
+  it("opens on the list named in the address", async () => {
+    await ui().goto(`${baseUrl}/?opened=1#unconfirmed`);
+    await expect.poll(() => row("Song c").count()).toBe(1);
+    expect(await ui().getByRole("button", { name: "Unconfirmed" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("edits artist, title and length, marks the play edited, and undoes the edits", async () => {
     await row("Song b").getByRole("button", { name: "Edit" }).click();
     const form = ui().getByRole("form", { name: "Edit Daft Punk – Song b" });

@@ -74,8 +74,14 @@ const FILTERS: { id: string; label: string }[] = [
   { id: "all", label: "All" },
 ];
 
+/** The list named in the address (…/#approved), so the tray menu can open the page on it. */
+function filterFromHash(): string | undefined {
+  const id = window.location.hash.slice(1);
+  return FILTERS.some((f) => f.id === id) ? id : undefined;
+}
+
 function PlaysView() {
-  const [filter, setFilter] = useState("pending");
+  const [filter, setFilter] = useState(filterFromHash() ?? "pending");
   const [editing, setEditing] = useState<string>();
   const [message, setMessage] = useState<string>();
   const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
@@ -342,7 +348,7 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string>();
   if (!data) return null;
-  if (!data.configured) return <p class="muted">Last.fm isn't set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env and restart the app.</p>;
+  if (!data.configured) return <p class="muted">Last.fm isn't set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env and restart the app (desktop app: Edit API keys… in the tray menu).</p>;
   if (!data.connected) {
     return <p class="warn">{data.needsReconnect ? "Last.fm stopped accepting the stored sign-in." : "Not connected to Last.fm."} Connect under Settings.</p>;
   }
@@ -397,7 +403,7 @@ function LastfmSection() {
     <section class="settings" aria-label="Last.fm">
       <h2>Last.fm</h2>
       {!data.configured ? (
-        <p class="muted">Not set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env (from your Last.fm API account) and restart the app.</p>
+        <p class="muted">Not set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env (from your Last.fm API account) and restart the app. In the desktop app, use Edit API keys… in the tray menu.</p>
       ) : data.connected ? (
         <p>
           Connected as <strong>{data.user}</strong>.{" "}
