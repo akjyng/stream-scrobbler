@@ -142,9 +142,16 @@ describe("review page: plays", () => {
   it("shows the cover, or a placeholder, and hides covers, channel and note on request", async () => {
     await expect.poll(() => row("Song a").locator("img.cover, .cover.none").count()).toBe(1);
     await expect.poll(() => row("Song b").locator(".cover.none").count()).toBe(1);
-    expect(await row("Song a").textContent()).toContain("chan");
+    const group = ui().getByRole("heading", { name: /^chan · .*live from/ });
+    expect(await group.count()).toBe(1); // the channel is in the heading
+    expect(await row("Song a").locator(".channel").count()).toBe(0);
     expect(await row("Song a").textContent()).toContain("music may be silent");
 
+    await ui().getByRole("button", { name: "Settings" }).click();
+    await ui().getByRole("checkbox", { name: /Group by stream/ }).uncheck();
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await expect.poll(() => row("Song a").locator(".channel").textContent()).toContain("chan");
+    expect(await group.count()).toBe(0);
     await ui().getByRole("button", { name: "Settings" }).click();
     for (const name of [/Album covers/, /Twitch channel/, /Music may be silent/]) await ui().getByRole("checkbox", { name }).uncheck();
     await expect.poll(() => loadAppSettings(repo)).toMatchObject({ showArtwork: false, showChannel: false, showVodNote: false });
@@ -235,6 +242,18 @@ describe("review page: plays", () => {
     expect(await twin.textContent()).toContain("Possible duplicate");
     await twin.getByRole("button", { name: "Delete" }).click();
     await expect.poll(() => ui().getByText(/^Possible duplicate:/).count()).toBe(0);
+  });
+
+  it("searches the list", async () => {
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    const box = ui().getByRole("searchbox", { name: "Search songs" });
+    await box.fill("song B");
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    expect(await row("Song b").count()).toBe(1);
+    await box.fill("nothing like this");
+    await expect.poll(() => ui().getByText(/No songs match/).count()).toBe(1);
+    await box.fill("");
+    await expect.poll(() => row("Song a").count()).toBe(1);
   });
 
   it("opens on the list named in the address", async () => {

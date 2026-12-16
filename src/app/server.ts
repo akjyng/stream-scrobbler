@@ -121,6 +121,7 @@ const captureConfigQuery = z.object({ channel: channelLogin.optional() });
 const playsQuery = z.object({
   filter: z.enum(["unconfirmed", "pending", "approved", "scrobbled", "rejected", "failed", "deleted"]).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
+  q: z.string().max(200).optional(),
 });
 
 const activeBody = z.object({ id: z.string().min(1).nullable() });
@@ -299,6 +300,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       {
         ...(q.data.filter !== undefined && { filter: q.data.filter }),
         ...(q.data.limit !== undefined && { limit: q.data.limit }),
+        ...(q.data.q !== undefined && { search: q.data.q }),
       },
       settings,
     );

@@ -22,6 +22,8 @@ export interface AppSettings extends PlaySettings {
   readonly showVodNote: boolean;
   /** Say so on songs that can be scrobbled. Songs that can't always say why. */
   readonly showCanScrobble: boolean;
+  /** Put plays under a heading for each broadcast. */
+  readonly groupByStream: boolean;
   /** User daily caps per provider id (SPEC §7). */
   readonly providerDailyCaps: Readonly<Record<string, number>>;
 }
@@ -40,6 +42,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showChannel: true,
   showVodNote: true,
   showCanScrobble: true,
+  groupByStream: true,
   providerDailyCaps: {},
 };
 
@@ -58,6 +61,7 @@ export const appSettingsSchema = z.strictObject({
   showChannel: z.boolean().optional(),
   showVodNote: z.boolean().optional(),
   showCanScrobble: z.boolean().optional(),
+  groupByStream: z.boolean().optional(),
   providerDailyCaps: z.record(z.string(), z.number().int().min(0)).optional(),
 });
 

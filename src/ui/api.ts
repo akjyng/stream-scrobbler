@@ -40,6 +40,8 @@ export interface Play {
   confirmed: boolean;
   closed: boolean;
   reviewStatus: "pending" | "approved" | "scrobbled" | "rejected" | "failed";
+  streamId: string | null;
+  streamStartedAt: number | null;
   streamElapsedSec: number | null;
   vodOffsetAdjustSec: number;
   vod: VodInfo | null;
@@ -112,11 +114,17 @@ export interface AvailableProvider {
   installed: boolean;
 }
 
+/** Most plays shown at once. */
+export const LIST_LIMIT = 500;
+
 export type AppSettings = Record<string, number | boolean | Record<string, number>>;
 
 export const api = {
   status: () => call<Status>("GET", "/api/status"),
-  plays: (filter: string) => call<Play[]>("GET", `/api/plays${filter === "all" ? "" : `?filter=${filter}`}`),
+  plays: (filter: string, search: string) => {
+    const query = new URLSearchParams({ ...(filter !== "all" && { filter }), ...(search !== "" && { q: search }), limit: String(LIST_LIMIT) });
+    return call<Play[]>("GET", `/api/plays?${query.toString()}`);
+  },
   edit: (id: string, edit: PlayEdit) => call<Play>("PATCH", `/api/plays/${id}`, edit),
   remove: (id: string) => call<unknown>("DELETE", `/api/plays/${id}`),
   restore: (id: string) => call<Play>("POST", `/api/plays/${id}/restore`),

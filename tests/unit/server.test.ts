@@ -121,6 +121,24 @@ describe("server: approving many songs", () => {
   });
 });
 
+describe("server: searching plays", () => {
+  it("finds every word in what the list shows, ignoring case and accents", async () => {
+    const { app, repo } = await setup();
+    repo.upsertPlay(songPlay("a", { track: { artist: "Beyoncé", title: "Halo", album: "I Am… 100%" } }), { channel: "chan" });
+    repo.upsertPlay(songPlay("b", { track: { artist: "Sigur Rós", title: "Hoppípolla" } }), { channel: "other" });
+    const find = async (q: string, extra = "") => (await app.inject({ method: "GET", url: `/api/plays?q=${encodeURIComponent(q)}${extra}`, headers: auth })).json<{ id: string }[]>().map((p) => p.id);
+    expect(await find("beyonce HALO")).toEqual(["a"]);
+    expect(await find("ros other")).toEqual(["b"]);
+    expect(await find("100%")).toEqual(["a"]);
+    expect(await find("halo hoppipolla")).toEqual([]);
+    expect((await find("  ")).length).toBe(2);
+    expect(await find("halo", "&filter=approved")).toEqual([]);
+    repo.editPlay("a", { title: "Crazy in Love" });
+    expect(await find("halo")).toEqual([]);
+    expect(await find("crazy")).toEqual(["a"]);
+  });
+});
+
 describe("server: clips", () => {
   it("recognises an uploaded clip and returns the outcome and play", async () => {
     const { app, now, fake } = await setup({ script: [{ kind: "match", track: { artist: "A", title: "T", songOffsetSec: 20 } }] });

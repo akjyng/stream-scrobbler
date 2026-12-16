@@ -1,8 +1,9 @@
 /** The review page: plays to review, providers, and settings (SPEC §8). */
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, type AppSettings, type KeyService, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
+import { api, LIST_LIMIT, type AppSettings, type KeyService, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
 import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
+import { groupByStream, type PlayGroup } from "./lib/group.js";
 import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
 
 const POLL_MS = 5000;
@@ -80,12 +81,20 @@ function filterFromHash(): string | undefined {
   return FILTERS.some((f) => f.id === id) ? id : undefined;
 }
 
+const SEARCH_DELAY_MS = 200;
+
 function PlaysView() {
   const [filter, setFilter] = useState(filterFromHash() ?? "pending");
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
   const [editing, setEditing] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [undo, setUndo] = useState<string[]>();
-  const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
+  const { data, error, reload } = usePoll(() => api.plays(filter, search), [filter, search], editing !== undefined);
 
   const { data: settings } = usePoll(api.settings, [], true);
   const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false, canScrobble: settings?.showCanScrobble !== false };
@@ -103,6 +112,26 @@ function PlaysView() {
       },
     );
   };
+
+  const list = (plays: Play[], display: Display) => (
+    <ul class="plays">
+      {plays.map((p) =>
+        editing === p.id ? (
+          <EditForm
+            key={p.id}
+            play={p}
+            onCancel={() => setEditing(undefined)}
+            onSave={(edit) => {
+              act(() => api.edit(p.id, edit), "Saved.");
+              setEditing(undefined);
+            }}
+          />
+        ) : (
+          <PlayRow key={p.id} play={p} show={display} onEdit={() => setEditing(p.id)} act={act} />
+        ),
+      )}
+    </ul>
+  );
 
   const ready = filter === "pending" ? (data ?? []).filter((p) => p.confirmed && p.eligibility.eligible && !p.duplicate) : [];
   const approveAll = () => {
@@ -137,6 +166,15 @@ function PlaysView() {
           </button>
         ))}
       </nav>
+      <input
+        type="search"
+        class="search"
+        aria-label="Search songs"
+        placeholder="Search artist, title, album or channel"
+        value={typed}
+        disabled={editing !== undefined}
+        onInput={(e) => setTyped(e.currentTarget.value)}
+      />
       {message !== undefined && (
         <p class="message" role="status">
           {message}{" "}
@@ -162,26 +200,25 @@ function PlaysView() {
       )}
       {filter === "approved" && <ScrobbleBar onDone={reload} />}
       {error !== undefined && <p class="bad">Couldn't load plays: {error}</p>}
-      {data?.length === 0 && <p class="empty">Nothing here.</p>}
-      <ul class="plays">
-        {data?.map((p) =>
-          editing === p.id ? (
-            <EditForm
-              key={p.id}
-              play={p}
-              onCancel={() => setEditing(undefined)}
-              onSave={(edit) => {
-                act(() => api.edit(p.id, edit), "Saved.");
-                setEditing(undefined);
-              }}
-            />
-          ) : (
-            <PlayRow key={p.id} play={p} show={show} onEdit={() => setEditing(p.id)} act={act} />
-          ),
-        )}
-      </ul>
+      {data?.length === 0 && <p class="empty">{search === "" ? "Nothing here." : "No songs match. Other lists may have some: try All."}</p>}
+      {data && (settings?.groupByStream === false ? list(data, show) : groupByStream(data).map((g) => (
+        <section class="group" key={g.key} aria-label={groupTitle(g, show.channel)}>
+          <h2>
+            {groupTitle(g, show.channel)} <small>{g.plays.length === 1 ? "1 song" : `${String(g.plays.length)} songs`}</small>
+          </h2>
+          {list(g.plays, { ...show, channel: false })}
+        </section>
+      )))}
+      {data && data.length >= LIST_LIMIT && <p class="muted">Showing the newest {LIST_LIMIT} songs. Search to find older ones.</p>}
     </section>
   );
+}
+
+/** For example "chan · 16 December 2026, live from 20:03". */
+function groupTitle(g: PlayGroup<Play>, showChannel: boolean): string {
+  const day = new Date(g.day).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const from = g.startedAt === undefined ? "" : `, live from ${new Date(g.startedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  return `${showChannel && g.channel !== null ? `${g.channel} · ` : ""}${day}${from}`;
 }
 
 /** Which optional parts of a play to show (Settings → Display). */
@@ -911,6 +948,7 @@ interface Switch {
 }
 
 const DISPLAY: Switch[] = [
+  { key: "groupByStream", label: "Group by stream", help: "A heading for each broadcast. Without Twitch keys, for each channel and day." },
   { key: "showArtwork", label: "Album covers", help: "From the recognition provider, or else searched for on Apple's iTunes and Deezer, which sends them the song's artist and title." },
   { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
   { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },

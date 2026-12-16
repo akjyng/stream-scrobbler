@@ -537,6 +537,10 @@ tab:
   *approved*, *scrobbled*, *failed*, *deleted*, *all*. *Unconfirmed* and *pending review* hold
   only plays still awaiting review; approving an unconfirmed play (the reviewer vouches for
   it) moves it to *approved*.
+- **Search** over the shown artist, title, album and channel: every word must appear, ignoring case
+  and accents. It runs in the database, so it also finds plays beyond the 500 listed.
+- **Grouped** by broadcast, in order of each group's newest play. Plays without a known stream are
+  grouped by channel and local day. Can be turned off.
 - Each row: artist, title, album, duration, estimated start (local time, with UTC on hover),
   stream elapsed time, channel, VOD link (with the muted note), confirmations count,
   eligibility status and reason.

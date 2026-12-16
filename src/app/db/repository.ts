@@ -153,6 +153,17 @@ interface PlayRow {
   scrobbled_at: number | null;
 }
 
+/** Text as it is searched: without case or accents. */
+function foldText(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** What a search looks through: the values shown, so edits count instead of what was detected. */
+const SEARCHED = `fold(
+  COALESCE(json_extract(p.edits_json, '$.artist'), p.artist) || ' ' ||
+  COALESCE(json_extract(p.edits_json, '$.title'), p.title) || ' ' ||
+  COALESCE(json_extract(p.edits_json, '$.album'), p.album, '') || ' ' || COALESCE(p.channel, ''))`;
+
 const PLAY_COLUMNS = `p.id, p.provider_id, p.channel, p.engine_json, p.review_status, p.stream_id, p.twitch_user_id,
   p.stream_started_at, p.vod_offset_adjust_sec, v.video_id, v.status AS vod_status, p.edits_json, p.deleted_at,
   p.review_note, p.scrobbled_at
@@ -163,6 +174,7 @@ export class Repository {
   readonly usageStore: UsageStore;
 
   constructor(private readonly db: DatabaseSync, private readonly now: () => number = Date.now) {
+    db.function("fold", { deterministic: true }, (text) => foldText(typeof text === "string" ? text : ""));
     this.providerSettings = {
       get: (id) => {
         const row = db.prepare("SELECT settings_json FROM provider_settings WHERE provider_id = ?").get(id) as
@@ -292,7 +304,7 @@ export class Repository {
       );
   }
 
-  listPlays(options: { readonly filter?: PlayFilter; readonly limit?: number }, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
+  listPlays(options: { readonly filter?: PlayFilter; readonly limit?: number; readonly search?: string }, timing: StreamTimingSettings = DEFAULT_TIMING): PlayRecord[] {
     const f = options.filter;
     const where =
       f === undefined
@@ -305,9 +317,12 @@ export class Repository {
               ? "WHERE p.deleted_at IS NULL AND p.confirmed = 1 AND p.review_status = 'pending'"
               : "WHERE p.deleted_at IS NULL AND p.review_status = ?";
     const params = f !== undefined && f !== "deleted" && f !== "unconfirmed" && f !== "pending" ? [f] : [];
+    // Every word must appear somewhere.
+    const words = foldText(options.search ?? "").split(/\s+/).filter((w) => w !== "");
+    const matches = words.map(() => ` AND instr(${SEARCHED}, ?) > 0`).join("");
     const rows = this.db
-      .prepare(`SELECT ${PLAY_COLUMNS} ${where} ORDER BY p.estimated_start DESC LIMIT ?`)
-      .all(...params, options.limit ?? 500) as unknown as PlayRow[];
+      .prepare(`SELECT ${PLAY_COLUMNS} ${where}${matches} ORDER BY p.estimated_start DESC LIMIT ?`)
+      .all(...params, ...words, options.limit ?? 500) as unknown as PlayRow[];
     return rows.map((r) => toRecord(r, timing, this.now()));
   }
 

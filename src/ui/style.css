@@ -39,6 +39,9 @@ nav { display: flex; flex-wrap: wrap; gap: .35rem; }
 .muted, small { color: var(--muted); }
 .message { padding: .4rem .6rem; background: var(--row); border-left: 3px solid var(--accent); }
 .empty { color: var(--muted); padding: 1rem 0; }
+.search { width: 100%; margin: .2rem 0 .4rem; }
+.group h2 { margin: 1rem 0 .3rem; }
+.group h2 small { font-weight: normal; margin-left: .3rem; }
 .plays { list-style: none; padding: 0; margin: 0; }
 .play { display: grid; grid-template: "cover what when" auto "cover what actions" 1fr / 64px minmax(0, 1fr) auto; gap: .35rem .85rem; padding: .75rem .6rem; border-bottom: 1px solid var(--line); }
 .play.no-cover { grid-template: "what when" auto "what actions" 1fr / minmax(0, 1fr) auto; }

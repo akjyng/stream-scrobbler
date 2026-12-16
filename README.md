@@ -104,6 +104,8 @@ app another way, run `npm run build:ui` once.
 
 - **Plays** lists plays by state. *To review* holds confirmed plays waiting for you;
   *Unconfirmed* holds songs heard only once so far (possibly false matches).
+  - **Search** looks through artist, title, album and channel. Songs are grouped by broadcast, or
+    by channel and day without Twitch keys.
   - **Approve** marks a play for scrobbling; **Unapprove** puts it back.
   - **Approve all** approves every song in *To review* that is confirmed and can be scrobbled,
     except possible duplicates. **undo** takes it back.
@@ -121,7 +123,7 @@ app another way, run `npm run build:ui` once.
   installs providers listed as available.
   Secrets are never shown again once saved; leave the field blank to keep the stored one.
 - **Settings** changes capture, confirmation and timing settings. Under *Display* you can turn
-  off album covers, the Twitch channel, the "music may be silent" note and the "can scrobble" text
+  off grouping by stream, album covers, the Twitch channel, the "music may be silent" note and the "can scrobble" text
   (songs that won't scrobble still say why). The desktop app can also be set to start with Windows.
 
 Album covers come from the recognition provider when it sends one. Otherwise the app searches
