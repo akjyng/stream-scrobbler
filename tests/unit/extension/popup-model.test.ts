@@ -50,7 +50,7 @@ describe("popupView", () => {
 
   it("reports an unreachable app or a wrong token", () => {
     expect(popupView({ ...base, app: { kind: "unreachable", url: "http://127.0.0.1:8790" } }).app).toEqual({
-      text: "The app isn't running at http://127.0.0.1:8790. Start it with Start it, then try again.", tone: "bad",
+      text: "The app isn't running at http://127.0.0.1:8790. Start it, then try again.", tone: "bad",
     });
     expect(popupView({ ...base, app: { kind: "bad-token" } }).app.tone).toBe("bad");
     expect(popupView({ ...base, app: { kind: "bad-token" } }).button.disabled).toBe(true);
