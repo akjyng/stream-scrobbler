@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { AudioClip, RecognisedTrack, RecognitionResult } from "@stream-scrobbler/provider-api";
+import { nextClipAt, type NextClipSettings } from "../core/next-clip.js";
 import { applyObservation, closeStale, emptyPlayState, type Play, type PlayEvent, type PlaySettings, type PlayState } from "../core/plays.js";
 import type { PlayRecord, Repository } from "./db/repository.js";
 import type { TrackQuery } from "./metadata/duration-lookup.js";
@@ -22,6 +23,8 @@ export interface ClipResult {
   readonly retryAt?: number;
   readonly observationId?: string;
   readonly play?: PlayRecord;
+  /** UTC ms: the next clip isn't needed before this (absent: use the normal interval). */
+  readonly nextClipAt?: number;
   /** Whether the clip's channel was live on Twitch (absent when the clip had no channel). */
   readonly stream?: StreamState["status"];
 }
@@ -31,6 +34,8 @@ export interface PipelineDeps {
   readonly host: Pick<ProviderHost, "recognise">;
   readonly durations: { lookup(query: TrackQuery): Promise<number | undefined> };
   readonly playSettings: () => PlaySettings;
+  /** Lets clips be spaced out once a song is confirmed; without it the interval never changes. */
+  readonly clipSpacing?: () => NextClipSettings;
   /** Live stream lookup per channel; without it plays carry no stream data. */
   readonly streams?: { current(channel: string): Promise<StreamState> };
   /** VOD lookup, started in the background once a play with a stream is confirmed. */
@@ -122,7 +127,9 @@ export class RecognitionPipeline {
         this.deps.log?.("warn", `VOD lookup for stream ${streamId} failed: ${e instanceof Error ? e.message : String(e)}`);
       });
     }
-    return { outcome: result.kind, observationId, ...(record && { play: record }), ...streamField };
+    const spacing = this.deps.clipSpacing?.();
+    const next = play && spacing ? nextClipAt(play, clipLengthSec, spacing) : undefined;
+    return { outcome: result.kind, observationId, ...(record && { play: record }), ...(next !== undefined && { nextClipAt: next }), ...streamField };
   }
 
   private async withDuration(track: RecognisedTrack): Promise<RecognisedTrack> {

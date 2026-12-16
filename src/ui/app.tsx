@@ -737,6 +737,7 @@ function Field({ control: c, value, error, onChange }: { control: FormControl; v
 
 const SETTINGS: { key: string; label: string; help: string }[] = [
   { key: "captureIntervalSec", label: "Capture interval (s)", help: "How often a clip is taken. Never shorter than the provider allows." },
+  { key: "confirmedIntervalSec", label: "Interval once confirmed (s)", help: "Longest wait between clips while a confirmed song plays. Saves requests; set it to the capture interval to turn it off." },
   { key: "clipLengthSec", label: "Clip length (s)", help: "Empty uses the provider's default." },
   { key: "minConfirmations", label: "Matches needed to confirm", help: "A play counts as confirmed after this many consistent matches." },
   { key: "startToleranceSec", label: "Start time tolerance (s)", help: "Matches whose start times agree this closely are the same play." },

@@ -106,6 +106,9 @@ app another way, run `npm run build:ui` once.
 Album covers come from Apple's iTunes Search API, which receives each song's artist and title;
 the images load from Apple's servers. Turn covers off to stop both.
 
+Once a song is confirmed, clips are taken less often (at most 75 s apart instead of 30), which
+saves recognition requests. Change it with *Interval once confirmed* under **Settings**.
+
 The page refreshes every few seconds while it's open.
 
 ## The browser extension

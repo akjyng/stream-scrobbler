@@ -51,6 +51,7 @@ function setup(
       },
     },
     playSettings: () => DEFAULT_PLAY_SETTINGS,
+    clipSpacing: () => ({ captureIntervalSec: 30, confirmedIntervalSec: 75, playGapSec: 90 }),
     now: () => now,
     newId: () => `${prefix}-${String(++n)}`,
     ...(opts.stream && {
@@ -65,6 +66,16 @@ function setup(
 }
 
 describe("RecognitionPipeline", () => {
+  it("says when the next clip is needed once a song is confirmed", async () => {
+    const { pipeline, clip, setNow } = setup({ script: [match(5, { durationSec: 240 }), match(35, { durationSec: 240 }), { kind: "no-match" }] });
+    setNow(20);
+    expect(await pipeline.handleClip({}, clip(5))).not.toHaveProperty("nextClipAt");
+    setNow(50);
+    expect(await pipeline.handleClip({}, clip(35))).toMatchObject({ nextClipAt: T0 + 110_000 });
+    setNow(125);
+    expect(await pipeline.handleClip({}, clip(110))).not.toHaveProperty("nextClipAt");
+  });
+
   it("turns two consistent matches into one confirmed play with detection and start times", async () => {
     const { pipeline, repo, clip, setNow } = setup({ script: [match(40), match(70)] });
     setNow(110);
