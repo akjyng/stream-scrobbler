@@ -86,6 +86,7 @@ The page refreshes every few seconds while it's open.
 ## The browser extension
 ```bash
 npm run build:extension      # builds extension/dist/chrome and extension/dist/firefox
+npm run package:firefox      # also zips the Firefox build for signing (needs `zip`)
 ```
 Clicking the toolbar button opens a small menu: the app's status and active provider, the
 current channel, **Start/Stop listening**, the latest result, and shortcuts to the review page
@@ -93,7 +94,7 @@ and the side panel. The **⚙** button opens the extension's settings: enter the
 (default `http://127.0.0.1:8790`) and the pairing token from the app's startup log, then
 click **Save and test**.
 
-**Firefox (128 or later)**
+**Firefox (140 or later)**
 1. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick
    `extension/dist/firefox/manifest.json`. A temporary add-on stays loaded until Firefox
    closes.

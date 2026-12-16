@@ -19,6 +19,7 @@
     "check": "npm run typecheck && npm run lint && npm test",
     "build:packages": "npm run build --workspaces --if-present",
     "build:extension": "node scripts/build-extension.mjs",
+    "package:firefox": "npm run build:extension && cd extension/dist/firefox && zip -qr ../livestream-scrobbler-firefox.zip . -x '*.map'",
     "build:ui": "node scripts/build-ui.mjs",
     "test:browser": "BROWSER=1 vitest run --project browser"
   },
