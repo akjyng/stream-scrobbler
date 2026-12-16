@@ -8,9 +8,9 @@ local app on your machine. The app passes each clip to a pluggable recognition p
 groups repeated detections into one play per song, and keeps everything in a local
 SQLite database.
 
-> Status: early development. Capture (Firefox and Chrome), recognition with AudD, play
-> confirmation, Twitch stream times and VOD links, and the review page work; Last.fm
-> scrobbling is not built yet.
+> Status: early development. Listening in Firefox, recognition with AudD, the review page and
+> Last.fm scrobbling have been used on real streams. Chrome capture is built but has not been
+> tried on a live stream yet.
 
 ## Requirements
 - Node.js 22.13+ (developed on 26; uses the built-in `node:sqlite`) and npm
