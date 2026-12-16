@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validateManifest, validateResult, type ProviderContext, type RecognitionResult } from "@stream-scrobbler/provider-api";
 import { sine } from "@stream-scrobbler/provider-testkit";
-import provider, { encodeWav, parseTimecode } from "../src/index.js";
+import provider, { PLACEHOLDERS, encodeWav, parseTimecode } from "../src/index.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8");
 
@@ -83,6 +84,21 @@ describe("responses", () => {
     });
   });
 
+  it("passes on the cover it was sent, preferring Apple Music's", async () => {
+    const body = JSON.parse(fixture("match")) as { result: { apple_music: Record<string, unknown>; spotify: Record<string, unknown> } };
+    const artwork = async () => {
+      const r = await recognise(ctx(json(JSON.stringify(body))));
+      return r.kind === "match" ? r.track.artworkUrl : undefined;
+    };
+    body.result.spotify.album = { images: [{ url: "https://i.scdn.co/image/640", width: 640 }, { url: "https://i.scdn.co/image/300", width: 300 }, { url: "https://i.scdn.co/image/64", width: 64 }] };
+    expect(await artwork()).toBe("https://i.scdn.co/image/300");
+    body.result.apple_music.artwork = { url: "https://is2-ssl.mzstatic.com/a/b.jpg/{w}x{h}bb.jpeg", width: 1500 };
+    expect(await artwork()).toBe("https://is2-ssl.mzstatic.com/a/b.jpg/200x200bb.jpeg");
+    body.result.apple_music.artwork = { url: 5 };
+    body.result.spotify.album = { images: "none" };
+    expect(await artwork()).toBeUndefined();
+  });
+
   it("treats success with a null result as no match", async () => {
     expect(await recognise(ctx(json(fixture("no-match"))))).toEqual({ kind: "no-match" });
   });
@@ -153,5 +169,40 @@ describe("helpers", () => {
     expect(v.getUint32(40, true)).toBe(4);
     expect(v.getInt16(44, true)).toBe(1);
     expect(v.getInt16(46, true)).toBe(-1);
+  });
+});
+
+describe("findArtwork", () => {
+  const track = { artist: "A", title: "T", links: [{ label: "song.link", url: "https://lis.tn/DearSpring" }] };
+  const find = (t: object, respond: () => Response, asked: string[] = []) =>
+    provider.findArtwork?.({ ...track, ...t }, {
+      signal,
+      fetch: (input) => { asked.push(input instanceof Request ? input.url : input.toString()); return Promise.resolve(respond()); },
+    });
+  const image = (bytes: Uint8Array<ArrayBuffer>, type = "image/jpeg") => () => new Response(bytes, { headers: { "content-type": type } });
+
+  it("uses the song page's picture, without a recognition request", async () => {
+    const asked: string[] = [];
+    expect(await find({}, image(new Uint8Array([1, 2, 3])), asked)).toBe("https://lis.tn/DearSpring?thumb");
+    expect(asked).toEqual(["https://lis.tn/DearSpring?thumb"]);
+  });
+
+  it("recognises the grey placeholder as no cover", async () => {
+    const placeholder = new TextEncoder().encode("grey picture");
+    PLACEHOLDERS.add(createHash("sha256").update(placeholder).digest("hex"));
+    expect(await find({}, image(placeholder))).toBeUndefined();
+  });
+
+  it("has nothing without a song page, or when the page has no picture", async () => {
+    const asked: string[] = [];
+    expect(await find({ links: [{ label: "song.link", url: "https://evil.example/x" }] }, image(new Uint8Array([1])), asked)).toBeUndefined();
+    expect(await find({ links: undefined }, image(new Uint8Array([1])), asked)).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(await find({}, image(new Uint8Array([1]), "text/html"))).toBeUndefined();
+    expect(await find({}, () => new Response("", { status: 404 }))).toBeUndefined();
+  });
+
+  it("reports an outage as an error, so it is tried again", async () => {
+    await expect(find({}, () => new Response("", { status: 503 }))).rejects.toThrow(/503/);
   });
 });

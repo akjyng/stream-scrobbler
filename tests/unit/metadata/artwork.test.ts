@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../../../src/app/db/database.js";
 import { Repository } from "../../../src/app/db/repository.js";
-import { ArtworkLookup, FallbackArtwork, type ArtworkSource } from "../../../src/app/metadata/artwork.js";
+import { ArtworkLookup, FallbackArtwork, PlayCovers, ProviderArtwork, type ArtworkSource, type CoverPlay } from "../../../src/app/metadata/artwork.js";
 import { DeezerSource } from "../../../src/app/metadata/deezer.js";
 import { ItunesSource } from "../../../src/app/metadata/itunes.js";
 
@@ -79,6 +79,50 @@ describe("FallbackArtwork", () => {
   it("still asks the next source after an error, but doesn't call that a miss", async () => {
     expect(await new FallbackArtwork([source(new Error("429")), source("b")]).lookupArtwork(song, signal())).toBe("b");
     await expect(new FallbackArtwork([source(new Error("429")), source(undefined)]).lookupArtwork(song, signal())).rejects.toThrow("429");
+  });
+});
+
+describe("covers from the recognition provider", () => {
+  const play = (over: Partial<CoverPlay> = {}): CoverPlay => ({
+    ...song, album: null, providerId: "p", edited: [], track: { ...song, artworkUrl: ART }, ...over,
+  });
+
+  describe("PlayCovers", () => {
+    const looked: string[] = [];
+    const covers = new PlayCovers({ get: (q) => { looked.push(q.title); return "looked-up"; } });
+
+    it("uses the cover that came with the match, without looking anything up", () => {
+      expect(covers.get(play())).toBe(ART);
+      expect(looked).toEqual([]);
+    });
+    it("looks it up when there is none, or it's on a server the page doesn't load from", () => {
+      expect(covers.get(play({ track: song }))).toBe("looked-up");
+      expect(covers.get(play({ track: { ...song, artworkUrl: "https://evil.example/a.jpg" } }))).toBe("looked-up");
+      expect(covers.get(play({ track: { ...song, artworkUrl: "http://lis.tn/a" } }))).toBe("looked-up");
+    });
+    it("looks it up when the song was corrected: the match was wrong, and so is its cover", () => {
+      for (const field of ["artist", "title", "album"] as const) expect(covers.get(play({ edited: [field] }))).toBe("looked-up");
+      expect(covers.get(play({ edited: ["estimatedStart"] }))).toBe(ART);
+    });
+  });
+
+  describe("ProviderArtwork", () => {
+    const source = (answer: string | undefined) => {
+      const asked: string[] = [];
+      return { asked, src: new ProviderArtwork({ findArtwork: (id) => { asked.push(id); return Promise.resolve(answer); } }) };
+    };
+    it("asks the provider that recognised the song", async () => {
+      const { src, asked } = source("https://lis.tn/X?thumb");
+      expect(await src.lookupArtwork(play(), signal())).toBe("https://lis.tn/X?thumb");
+      expect(asked).toEqual(["p"]);
+      expect(await source("https://evil.example/x").src.lookupArtwork(play(), signal())).toBeUndefined();
+    });
+    it("doesn't ask about corrected songs, or ones it knows nothing about", async () => {
+      const { src, asked } = source("https://lis.tn/X?thumb");
+      expect(await src.lookupArtwork(play({ edited: ["title"] }), signal())).toBeUndefined();
+      expect(await src.lookupArtwork(song, signal())).toBeUndefined();
+      expect(asked).toEqual([]);
+    });
   });
 });
 

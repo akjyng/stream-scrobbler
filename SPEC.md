@@ -146,6 +146,8 @@ export const PROVIDER_API_VERSION = 1;
 interface RecognitionProvider {
   manifest: ProviderManifest;
   create(ctx: ProviderContext): Promise<ProviderInstance>;
+  // optional: find the cover of a song recognised earlier, without a recognition request
+  findArtwork?(track: RecognisedTrack, opts: { fetch: typeof fetch; signal: AbortSignal }): Promise<string | undefined>;
 }
 
 interface ProviderManifest {
@@ -214,6 +216,7 @@ interface RecognisedTrack {
   durationSec?: number;
   providerTrackId?: string;   // stable id within this provider (used for grouping)
   isrc?: string;
+  artworkUrl?: string;        // album cover, if the service sends one
   links?: { label: string; url: string }[];
   notes?: string[];           // e.g. "plays faster than the original"
 }
@@ -295,7 +298,10 @@ identifies whole recordings from their start, so it can't serve this use.
   - `status=success` with `result=null` → `no-match`;
   - `timecode` → `songOffsetSec`;
   - Spotify `duration_ms` / Apple Music `durationInMillis` → `durationSec`;
+  - Apple Music `artwork`, else Spotify `album.images` → `artworkUrl`;
   - error codes → typed errors (auth / quota / bad-input / transient).
+- `findArtwork` uses the picture of the song's lis.tn page, which costs no request, and skips the
+  grey placeholder shown for songs without one.
 - Cost: after AudD's free trial requests, every clip is billed. The UI shows usage against
   the daily cap.
 
@@ -306,11 +312,18 @@ If the provider doesn't return a duration, the core looks it up through an inter
 are cached. This chain is an internal interface and not a plugin point: see record 0018 for
 why.
 
-**Album covers** for the review page come from the same iTunes Search API, then
-from Deezer's search API if that has none. They are looked up in
-the background as soon as a song is recognised, one every 4 seconds at most, and cached (misses for a week). A cover is used only
-when the title and main artist match, preferring the play's album. The user can turn them off,
-which also stops the lookups.
+**Album covers** for the review page come from the first of these that has one:
+1. the cover the provider sent with its match (`artworkUrl`);
+2. the iTunes Search API;
+3. Deezer's search API;
+4. the provider's `findArtwork`, if it has one.
+
+Steps 2–4 run in the background as soon as a song is recognised, one song every 4 seconds at most,
+and are cached (misses for a week). Steps 2 and 3 need the title and main artist to match, and
+prefer the play's album. Once you correct a play's artist, title or album, steps 1 and 4 are
+skipped: if the match was wrong, so is its cover. Covers load only from a fixed list of servers (Apple, Deezer,
+Spotify, AudD's song pages), which the page's security policy enforces. The user can turn covers
+off, which also stops the lookups.
 
 ## 4. Confirmation and deduplication
 

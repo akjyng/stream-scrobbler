@@ -25,6 +25,13 @@ export interface RecognitionProvider {
    * its settings change (the previous instance is disposed first).
    */
   create(ctx: ProviderContext): Promise<ProviderInstance>;
+  /**
+   * Find the album cover of a song this provider recognised earlier. Optional, for services
+   * that can do it without a recognition request. Called at most once a week per song, only when
+   * `artworkUrl` was missing and the app's own lookups found nothing. Return undefined if there
+   * is no cover; throw if the service couldn't answer, so it is tried again later.
+   */
+  findArtwork?(track: RecognisedTrack, opts: { readonly fetch: typeof fetch; readonly signal: AbortSignal }): Promise<string | undefined>;
 }
 
 /** Static description of a provider: identity, requirements, limits and capabilities. */
@@ -163,6 +170,11 @@ export interface RecognisedTrack {
   /** Stable id for this track within this provider; used to group observations. */
   readonly providerTrackId?: string;
   readonly isrc?: string;
+  /**
+   * Address of the album cover (https, about 200 px or more), if the service sends one. The app
+   * only shows covers from servers it knows; see the specification.
+   */
+  readonly artworkUrl?: string;
   readonly links?: readonly { readonly label: string; readonly url: string }[];
   /** Free-text remarks for the reviewer, e.g. "plays faster than the original". */
   readonly notes?: readonly string[];

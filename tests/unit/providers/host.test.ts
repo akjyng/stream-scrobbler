@@ -295,3 +295,19 @@ describe("ProviderHost.addLoaded (installing while running)", () => {
     expect(host.list().find((p) => p.packageName === "bad")).toMatchObject({ status: "failed", error: "invalid manifest" });
   });
 });
+
+describe("ProviderHost: covers", () => {
+  const track = { artist: "A", title: "T" };
+  const signal = new AbortController().signal;
+
+  it("asks the named provider even when none is active, without counting a request", async () => {
+    const { host, fake } = setup({}, { active: null });
+    expect(await host.findArtwork("fake", track, signal)).toBeUndefined(); // the method is optional
+    const asked: unknown[] = [];
+    fake.findArtwork = (t) => { asked.push(t); return Promise.resolve("https://lis.tn/x?thumb"); };
+    expect(await host.findArtwork("fake", track, signal)).toBe("https://lis.tn/x?thumb");
+    expect(await host.findArtwork("gone", track, signal)).toBeUndefined();
+    expect(asked).toEqual([track]);
+    expect(host.list()[0]?.usage).toEqual({ today: 0, total: 0 });
+  });
+});

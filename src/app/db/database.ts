@@ -93,6 +93,10 @@ const MIGRATIONS: readonly string[] = [
   `
   DELETE FROM artwork_cache WHERE url IS NULL;
   `,
+  // 7: the same, for covers found through the recognition provider
+  `
+  DELETE FROM artwork_cache WHERE url IS NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
