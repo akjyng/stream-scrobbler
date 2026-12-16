@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { app, BrowserWindow, clipboard, dialog, Menu, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { loadConfig } from "../app/config.js";
 import { createApp, type App } from "../app/create-app.js";
 import { copyLocalProvider } from "../app/providers/installer.js";
@@ -40,6 +40,10 @@ function log(level: string, message: string): void {
   }
 }
 
+/** The window buttons, drawn over the page's header. Colours match --bar, --bg and --fg in style.css. */
+const titleBar = () => (nativeTheme.shouldUseDarkColors ? { color: "#1f1f1f", symbolColor: "#e8e8e8" } : { color: "#f3f3f5", symbolColor: "#1d1d1f" });
+const background = () => (nativeTheme.shouldUseDarkColors ? "#161616" : "#ffffff");
+
 /** Only web links leave the app, and only to the user's own browser. */
 function openExternally(url: string): void {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -58,8 +62,13 @@ function showWindow(list?: "pending" | "approved"): void {
   window = new BrowserWindow({
     width: 900,
     height: 800,
+    minWidth: 640,
+    minHeight: 400,
     title: NAME,
     icon: ICON,
+    backgroundColor: background(),
+    titleBarStyle: "hidden",
+    titleBarOverlay: { ...titleBar(), height: 47 },
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   window.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -86,6 +95,9 @@ function showWindow(list?: "pending" | "approved"): void {
   // Hiding can be bypassed (the page closing itself, a crash): make a new window next time.
   window.on("closed", () => {
     window = undefined;
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
+    log("error", `the window's page stopped: ${details.reason}`);
   });
   void window.loadURL(url);
 }
@@ -191,6 +203,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   Menu.setApplicationMenu(null);
+  nativeTheme.on("updated", () => {
+    window?.setTitleBarOverlay(titleBar());
+    window?.setBackgroundColor(background());
+  });
   app.setAppUserModelId("akjyng.livestream-scrobbler");
   app.on("second-instance", () => {
     if (local) showWindow();
@@ -204,6 +220,7 @@ if (!app.requestSingleInstanceLock()) {
     // Finish writing before exiting, then quit again with nothing left to close.
     event.preventDefault();
     local = undefined;
+    log("info", "quitting");
     tray?.destroy();
     closing.close().then(
       () => { app.quit(); },

@@ -86,6 +86,9 @@ function PlaysView() {
   const [message, setMessage] = useState<string>();
   const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
 
+  const { data: settings } = usePoll(api.settings, [], true);
+  const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false };
+
   const act = (fn: () => Promise<unknown>, done?: string) => {
     fn().then(
       () => {
@@ -140,7 +143,7 @@ function PlaysView() {
               }}
             />
           ) : (
-            <PlayRow key={p.id} play={p} onEdit={() => setEditing(p.id)} act={act} />
+            <PlayRow key={p.id} play={p} show={show} onEdit={() => setEditing(p.id)} act={act} />
           ),
         )}
       </ul>
@@ -148,22 +151,58 @@ function PlaysView() {
   );
 }
 
-function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act: (fn: () => Promise<unknown>, done?: string) => void }) {
-  const start = new Date(p.estimatedStart);
-  const edited = (field: string) => (p.edited.includes(field) ? " edited" : "");
+/** Which optional parts of a play to show (Settings → Display). */
+interface Display {
+  channel: boolean;
+  vodNote: boolean;
+  artwork: boolean;
+}
+
+function Cover({ url }: { url: string | null | undefined }) {
+  const [broken, setBroken] = useState<string>();
+  if (typeof url === "string" && url !== broken) {
+    return <img class="cover" src={url} alt="" width={64} height={64} loading="lazy" onError={() => setBroken(url)} />;
+  }
   return (
-    <li class={`play ${p.reviewStatus}`} aria-label={`${p.artist} – ${p.title}`}>
-      <div class="when" title={`${start.toISOString().replace("T", " ").slice(0, 19)} UTC${p.startApproximate ? " (approximate)" : ""}`}>
-        <span class={edited("estimatedStart")}>{start.toLocaleTimeString()}</span>
-        <small>{start.toLocaleDateString()}</small>
-      </div>
+    <div class="cover none" aria-hidden="true">
+      ♪
+    </div>
+  );
+}
+
+function PlayRow({ play: p, show, onEdit, act }: { play: Play; show: Display; onEdit: () => void; act: (fn: () => Promise<unknown>, done?: string) => void }) {
+  const start = new Date(p.estimatedStart);
+  const edited = (field: string) => (p.edited.includes(field) ? "edited" : "");
+  return (
+    <li class={`play ${p.reviewStatus}${show.artwork ? "" : " no-cover"}`} aria-label={`${p.artist} – ${p.title}`}>
+      {show.artwork && <Cover url={p.artworkUrl} />}
       <div class="what">
-        <strong class={edited("artist")}>{p.artist}</strong> – <span class={edited("title")}>{p.title}</span>
-        {p.album !== null && p.album !== "" && <span class={`album${edited("album")}`}> · {p.album}</span>}
+        <div class="title">
+          <strong class={edited("title")}>{p.title}</strong>
+        </div>
+        <div>
+          <span class={edited("artist")}>{p.artist}</span>
+          {p.album !== null && p.album !== "" && (
+            <span class="muted">
+              {" "}
+              · <span class={edited("album")}>{p.album}</span>
+            </span>
+          )}
+        </div>
+        <div class="meta">
+          {show.channel && p.channel !== null && <span class="channel">{p.channel} · </span>}
+          {p.streamElapsedSec !== null && <span title="Time into the broadcast">at {formatClock(p.streamElapsedSec)} · </span>}
+          <Vod play={p} showNote={show.vodNote} act={act} />
+        </div>
+        {p.reviewStatus === "scrobbled" ? (
+          <div class="eligibility ok">Scrobbled{p.scrobbledAt !== null && ` ${new Date(p.scrobbledAt).toLocaleString()}`}</div>
+        ) : (
+          <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
+            {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
+          </div>
+        )}
         <div class="meta">
           {p.durationSec !== null ? <span class={edited("durationSec")}>{formatDuration(p.durationSec)}</span> : <span>length unknown</span>}
-          {p.channel !== null && <span> · {p.channel}</span>}
-          {p.streamElapsedSec !== null && <span title="Time into the broadcast"> · at {formatClock(p.streamElapsedSec)}</span>}
           <span> · heard {formatDuration(p.playedSec)}</span>
           <span> · {p.confirmations} {p.confirmations === 1 ? "match" : "matches"}</span>
           {!p.confirmed && <span class="badge warn"> unconfirmed</span>}
@@ -174,17 +213,11 @@ function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act
             </span>
           )}
         </div>
-        <div class="meta">
-          <Vod play={p} act={act} />
-        </div>
-        {p.reviewStatus === "scrobbled" ? (
-          <div class="eligibility ok">Scrobbled{p.scrobbledAt !== null && ` ${new Date(p.scrobbledAt).toLocaleString()}`}</div>
-        ) : (
-          <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
-            {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
-          </div>
-        )}
         {p.reviewNote !== null && <div class={`note ${p.reviewStatus === "approved" ? "warn" : "bad"}`}>{p.reviewNote}</div>}
+      </div>
+      <div class="when" title={`${start.toISOString().replace("T", " ").slice(0, 19)} UTC${p.startApproximate ? " (approximate)" : ""}`}>
+        <span class={edited("estimatedStart")}>{start.toLocaleTimeString()}</span>
+        <small>{start.toLocaleDateString()}</small>
       </div>
       <div class="actions">
         {p.deleted ? (
@@ -215,7 +248,7 @@ function PlayRow({ play: p, onEdit, act }: { play: Play; onEdit: () => void; act
   );
 }
 
-function Vod({ play: p, act }: { play: Play; act: (fn: () => Promise<unknown>, done?: string) => void }) {
+function Vod({ play: p, showNote, act }: { play: Play; showNote: boolean; act: (fn: () => Promise<unknown>, done?: string) => void }) {
   if (p.vod === null) return <span class="muted">no stream data</span>;
   const recheck = (
     <button type="button" class="link" onClick={() => act(() => api.recheckVod(p.id), "VOD checked.")}>
@@ -225,14 +258,16 @@ function Vod({ play: p, act }: { play: Play; act: (fn: () => Promise<unknown>, d
   if (p.vod.status === "found") {
     return (
       <span>
-        <a href={p.vod.url} target="_blank" rel="noreferrer noopener">
+        <a href={p.vod.url} title={p.vod.note} target="_blank" rel="noreferrer noopener">
           VOD at {formatClock(p.vod.timestampSec)}
         </a>
         {p.vodOffsetAdjustSec !== 0 && <span> ({p.vodOffsetAdjustSec > 0 ? "+" : ""}{p.vodOffsetAdjustSec} s)</span>}
-        <span class="muted" title={p.vod.note}>
-          {" "}
-          ⓘ music may be silent
-        </span>{" "}
+        {showNote && (
+          <span class="muted" title={p.vod.note}>
+            {" "}
+            ⓘ music may be silent
+          </span>
+        )}{" "}
         · {recheck}
       </span>
     );
@@ -711,6 +746,49 @@ const SETTINGS: { key: string; label: string; help: string }[] = [
   { key: "streamRefreshSec", label: "Stream refresh (s)", help: "How often to re-check which Twitch stream is live." },
 ];
 
+const DISPLAY: { key: string; label: string; help: string }[] = [
+  { key: "showArtwork", label: "Album covers", help: "Looks covers up on Apple's iTunes, which sends it each song's artist and title." },
+  { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
+  { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },
+];
+
+/** Switches that apply as soon as they're clicked. */
+function DisplaySection() {
+  const { data, reload } = usePoll(api.settings, [], true);
+  const [error, setError] = useState<string>();
+  if (!data) return null;
+  return (
+    <section class="settings" aria-label="Display">
+      <h2>Display</h2>
+      {DISPLAY.map((d) => (
+        <label class="switch" key={d.key}>
+          <input
+            type="checkbox"
+            checked={data[d.key] !== false}
+            onChange={(e) => {
+              api.saveSettings({ [d.key]: e.currentTarget.checked }).then(
+                () => {
+                  setError(undefined);
+                  reload();
+                },
+                (err: unknown) => {
+                  setError(err instanceof Error ? err.message : String(err));
+                  reload();
+                },
+              );
+            }}
+          />
+          <span>
+            {d.label}
+            <small>{d.help}</small>
+          </span>
+        </label>
+      ))}
+      {error !== undefined && <p class="bad">Not saved: {error}</p>}
+    </section>
+  );
+}
+
 function SettingsView() {
   const { data, error } = usePoll(api.settings, [], true);
   const [values, setValues] = useState<Record<string, string>>();
@@ -757,6 +835,7 @@ function SettingsView() {
   return (
     <section aria-label="Settings">
       <LastfmSection />
+      <DisplaySection />
       <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">
         {SETTINGS.map((s) => (
@@ -807,6 +886,7 @@ function App() {
   return (
     <>
       <header class="top">
+        <img class="logo" src="/ui/icon.svg" alt="" width={24} height={24} />
         <h1>Livestream Scrobbler</h1>
         <nav aria-label="Sections">
           {TABS.map((t) => (
@@ -816,8 +896,12 @@ function App() {
           ))}
         </nav>
       </header>
-      <StatusBar />
-      <main>{tab === "plays" ? <PlaysView /> : tab === "providers" ? <ProvidersView /> : <SettingsView />}</main>
+      <div class="scroll">
+        <div class="page">
+          <StatusBar />
+          <main>{tab === "plays" ? <PlaysView /> : tab === "providers" ? <ProvidersView /> : <SettingsView />}</main>
+        </div>
+      </div>
     </>
   );
 }

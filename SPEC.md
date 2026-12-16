@@ -294,6 +294,11 @@ If the provider doesn't return a duration, the core looks it up through an inter
 are cached. This chain is an internal interface and not a plugin point: see record 0018 for
 why.
 
+**Album covers** for the review page come from the same iTunes Search API. They are looked up in
+the background, one every 4 seconds at most, and cached (misses for a week). A cover is used only
+when the title and main artist match, preferring the play's album. The user can turn them off,
+which also stops the lookups.
+
 ## 4. Confirmation and deduplication
 
 A single match does not prove a song was heard: talking over the music causes both misses and

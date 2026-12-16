@@ -85,6 +85,10 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE plays ADD COLUMN review_note TEXT;
   ALTER TABLE plays ADD COLUMN scrobbled_at INTEGER;
   `,
+  // 5: album cover addresses (null: looked up, none found)
+  `
+  CREATE TABLE artwork_cache (lookup_key TEXT PRIMARY KEY, url TEXT, fetched_at INTEGER NOT NULL);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

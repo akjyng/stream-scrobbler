@@ -12,6 +12,10 @@ export interface AppSettings extends PlaySettings {
   /** How often to re-check which stream a channel is broadcasting. */
   readonly streamRefreshSec: number;
   readonly clipLengthSec?: number;
+  /** What the review page shows. Covers also send each song's artist and title to Apple. */
+  readonly showArtwork: boolean;
+  readonly showChannel: boolean;
+  readonly showVodNote: boolean;
   /** User daily caps per provider id (SPEC §7). */
   readonly providerDailyCaps: Readonly<Record<string, number>>;
 }
@@ -24,6 +28,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streamLatencySec: 5,
   vodOffsetSec: -10,
   streamRefreshSec: 120,
+  showArtwork: true,
+  showChannel: true,
+  showVodNote: true,
   providerDailyCaps: {},
 };
 
@@ -36,6 +43,9 @@ export const appSettingsSchema = z.strictObject({
   streamLatencySec: z.number().min(0).max(120).optional(),
   vodOffsetSec: z.number().min(-600).max(600).optional(),
   streamRefreshSec: z.number().min(30).max(3600).optional(),
+  showArtwork: z.boolean().optional(),
+  showChannel: z.boolean().optional(),
+  showVodNote: z.boolean().optional(),
   providerDailyCaps: z.record(z.string(), z.number().int().min(0)).optional(),
 });
 
