@@ -14,8 +14,8 @@ import { DurationLookup } from "./metadata/duration-lookup.js";
 import { ItunesSource } from "./metadata/itunes.js";
 import { RecognitionPipeline } from "./pipeline.js";
 import { LocalCatalogue } from "./providers/catalogue.js";
-import { parseProviderConfig, providersToLoad, serializeProviderConfig, type ProviderConfig } from "./providers/config.js";
-import { installLocalProvider } from "./providers/installer.js";
+import { parseProviderConfig, providersToLoad, serializeProviderConfig, type AvailableProvider, type ProviderConfig } from "./providers/config.js";
+import { installLocalProvider, type InstallResult } from "./providers/installer.js";
 import { ProviderHost } from "./providers/host.js";
 import { loadProviders } from "./providers/loader.js";
 import type { Env } from "./providers/settings.js";
@@ -32,6 +32,7 @@ export interface App {
   readonly repo: Repository;
   readonly host: ProviderHost;
   readonly pipeline: RecognitionPipeline;
+  readonly lastfm: LastfmService;
   readonly server: FastifyInstance;
   readonly pairingToken: string;
   /** Start listening on 127.0.0.1; resolves to the base URL. */
@@ -43,6 +44,12 @@ export interface AppDeps {
   readonly env: Env;
   readonly fetch: typeof fetch;
   readonly log?: (level: "debug" | "info" | "warn" | "error", message: string) => void;
+  /** Folder with the built review page, when it isn't next to the sources. */
+  readonly uiDir?: string;
+  /** How to import built-in providers, when they aren't in node_modules. */
+  readonly importBundled?: (packageName: string) => Promise<unknown>;
+  /** How "Install" on the Providers page installs a local folder. Defaults to npm. */
+  readonly installProvider?: (entry: AvailableProvider, options: { readonly dataDir: string }) => Promise<InstallResult>;
 }
 
 function readProviderConfig(path: string): ProviderConfig {
@@ -79,7 +86,8 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     repo.setKv("pairing_token", pairingToken);
   }
 
-  const loaded = await loadProviders(providersToLoad(providerConfig), { providerDir });
+  const loaderOptions = { providerDir, ...(deps.importBundled && { importBundled: deps.importBundled }) };
+  const loaded = await loadProviders(providersToLoad(providerConfig), loaderOptions);
   for (const l of loaded) {
     if (l.status === "failed") deps.log?.("warn", `provider ${l.packageName}: ${l.error}`);
   }
@@ -144,6 +152,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     pairingToken,
     isAllowedOrigin: (origin) => originChecker({ port: boundPort, extensionId: config.extensionId })(origin),
     version: VERSION,
+    ...(deps.uiDir !== undefined && { uiDir: deps.uiDir }),
     ...(vods && { vods }),
     lastfm,
     catalogue: new LocalCatalogue({
@@ -154,8 +163,8 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
         providerConfig = c;
         writeFileSync(configPath, serializeProviderConfig(c));
       },
-      install: (entry) => installLocalProvider(entry, { dataDir: config.dataDir }),
-      load: (pkg) => loadProviders([pkg], { providerDir }),
+      install: (entry) => (deps.installProvider ?? installLocalProvider)(entry, { dataDir: config.dataDir }),
+      load: (pkg) => loadProviders([pkg], loaderOptions),
     }),
   });
 
@@ -169,6 +178,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     repo,
     host,
     pipeline,
+    lastfm,
     server,
     pairingToken,
     async listen() {

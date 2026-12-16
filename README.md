@@ -60,6 +60,27 @@ folder (install scripts don't run) and loads it at once. A provider runs with th
 access, including your stored keys, so only install providers you trust. To suggest or
 contribute a provider, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Desktop app (Windows)
+The same app with a tray icon instead of a terminal. Build it on Linux, macOS or WSL (needs
+`zip`):
+
+```bash
+npm run package:desktop      # writes dist/desktop/livestream-scrobbler-windows-<version>.zip
+```
+
+Unzip it on Windows and run **Livestream Scrobbler.exe**. Nothing else needs installing. The
+app isn't code-signed, so Windows SmartScreen may warn the first time.
+
+- **Closing the window** keeps it running in the tray (under the **^** hidden icons).
+- **Left-click** the icon to open the window. **Right-click** it for *Songs to review*, *Queued
+  for Last.fm* (approved songs, ready to send), *Copy pairing token*, *Edit API keys…*,
+  *Start with Windows*, *Restart* and *Quit*.
+- **Data** lives in `%APPDATA%\Livestream Scrobbler\data`, separate from the `data/` folder
+  that `npm start` uses. Run only one of the two at a time: they share a port.
+- **Provider folders** are copied rather than installed with npm, so a provider that depends on
+  other packages can't be installed. In `providers.json`, give `source` relative to the data
+  folder, for example `../local-providers/my-provider`.
+
 ## Reviewing plays
 Open **http://127.0.0.1:8790/** in a browser (the address the app prints on start), or
 the extension's side panel (below). `npm start` builds the page first; if you start the

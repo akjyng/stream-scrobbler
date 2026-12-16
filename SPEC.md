@@ -61,7 +61,8 @@ about providers beyond the audio format to deliver.
   app.
 - *Side panel*: shows the review UI served by the local app, plus capture status.
 
-**Local app**: everything else.
+**Local app**: everything else. It runs from a terminal (`npm start`) or as a Windows desktop
+app with a tray icon, which hosts the same code and shows the review UI in a window.
 - HTTP API on `127.0.0.1` for the extension and the review UI.
 - **Provider host**: loads the provider packages listed in the provider config, validates
   them, applies their declared limits, and passes clips to the active provider (§3).
