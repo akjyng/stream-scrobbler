@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trayItems, trayTooltip, type TrayState } from "../../../src/desktop/tray-model.js";
 
-const state: TrayState = { pending: 3, approved: 2, provider: { active: "audd", state: "ready" }, lastfmConnected: true, openAtLogin: false };
+const state: TrayState = { pending: 3, approved: 2, provider: { active: "audd", state: "ready" }, lastfmConnected: true, openAtLogin: false, update: null };
 const labels = (s: TrayState) => trayItems(s).map((i) => (i.kind === "separator" ? "-" : i.label));
 
 describe("trayItems", () => {
@@ -36,6 +36,10 @@ describe("trayItems", () => {
 
   it("says when no provider is active", () => {
     expect(labels({ ...state, provider: { active: null, state: "none" } })[3]).toBe("Recognition: none chosen");
+  });
+
+  it("offers a new version first", () => {
+    expect(labels({ ...state, update: "0.3.0" }).slice(0, 3)).toEqual(["Get version 0.3.0", "-", "Songs to review (3)"]);
   });
 
   it("shows whether it starts with Windows", () => {

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { VERSION } from "../index.js";
 import { dailyCapFor, loadAppSettings } from "./app-settings.js";
+import { UpdateCheck } from "./update-check.js";
 import { originChecker, type AppConfig } from "./config.js";
 import { openDatabase } from "./db/database.js";
 import { Repository } from "./db/repository.js";
@@ -36,6 +37,7 @@ export interface App {
   readonly host: ProviderHost;
   readonly pipeline: RecognitionPipeline;
   readonly lastfm: LastfmService;
+  readonly updates: UpdateCheck;
   readonly server: FastifyInstance;
   readonly pairingToken: string;
   /** Start listening on 127.0.0.1; resolves to the base URL. */
@@ -186,6 +188,13 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.log && { log: (level: "info" | "warn", message: string) => deps.log?.(level, message) }),
   });
 
+  const updates = new UpdateCheck({
+    current: VERSION,
+    fetch: deps.fetch,
+    enabled: () => loadAppSettings(repo).checkForUpdates,
+    ...(deps.log && { log: deps.log }),
+  });
+
   let boundPort = config.port;
   const server = await buildServer({
     repo,
@@ -200,6 +209,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
       return helix && vods;
     },
     keys,
+    updates,
     ...(deps.startup && { startup: deps.startup }),
     lastfm,
     artwork,
@@ -219,6 +229,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
   const timer = setInterval(() => {
     pipeline.tick().catch((e: unknown) => deps.log?.("error", `tick failed: ${e instanceof Error ? e.message : String(e)}`));
     if (helix) vods.tick().catch((e: unknown) => deps.log?.("error", `VOD tick failed: ${e instanceof Error ? e.message : String(e)}`));
+    void updates.tick();
     if (loadAppSettings(repo).autoScrobble) void lastfm.autoScrobble();
   }, TICK_MS);
   timer.unref();
@@ -228,6 +239,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     host,
     pipeline,
     lastfm,
+    updates,
     server,
     pairingToken,
     async listen() {

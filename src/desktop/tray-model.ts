@@ -8,9 +8,11 @@ export interface TrayState {
   readonly provider: { readonly active: string | null; readonly state: string };
   readonly lastfmConnected: boolean;
   readonly openAtLogin: boolean;
+  /** A newer version, if there is one. */
+  readonly update: string | null;
 }
 
-export type TrayAction = "open-pending" | "open-approved" | "copy-token" | "open-settings" | "open-data" | "restart" | "quit";
+export type TrayAction = "open-pending" | "open-approved" | "copy-token" | "open-settings" | "open-release" | "open-data" | "restart" | "quit";
 
 export type TrayItem =
   | { readonly kind: "separator" }
@@ -23,6 +25,7 @@ const count = (n: number) => (n > 0 ? [String(n)] : []);
 
 export function trayItems(s: TrayState): TrayItem[] {
   return [
+    ...(s.update === null ? [] : [{ kind: "action", id: "open-release", label: `Get version ${s.update}` } as const, { kind: "separator" } as const]),
     { kind: "action", id: "open-pending", label: withNotes("Songs to review", count(s.pending)) },
     { kind: "action", id: "open-approved", label: withNotes("Queued for Last.fm", [...count(s.approved), ...(s.lastfmConnected ? [] : ["not connected"])]) },
     { kind: "separator" },

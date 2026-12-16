@@ -575,6 +575,10 @@ tab:
     are left alone, approved ones return to review, and open ones are closed;
   - a CSV of all plays as shown, without deleted ones. Cells that a spreadsheet would run as a
     formula are prefixed with an apostrophe.
+- **New versions:** once a day the app asks GitHub for the latest release, and the page and the tray
+  menu say if it is newer. Pre-releases are ignored, a version can be skipped, and the check can be
+  turned off. The app never downloads or installs anything, and the link is fixed, not taken from
+  the answer.
 - Live updates while capture runs (polling the local API is enough).
 
 ## 9. Security and privacy
@@ -619,6 +623,8 @@ settings in SQLite (editable in the UI, including per-provider settings):
 | `streamRefreshSec` | 120 |
 | `streamLatencySec` | 5 |
 | `vodOffsetSec` | −10 |
+| `groupByStream` | on |
+| `checkForUpdates` | on |
 
 ## 11. Testing
 

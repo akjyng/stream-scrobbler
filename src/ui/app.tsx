@@ -1059,6 +1059,8 @@ function BackupSection() {
   );
 }
 
+const UPDATES: Switch[] = [{ key: "checkForUpdates", label: "Check for new versions", help: "Asks GitHub once a day and shows a notice here. Nothing is installed by itself." }];
+
 const AUTO_SCROBBLE: Switch[] = [
   {
     key: "autoScrobble",
@@ -1163,6 +1165,10 @@ function SettingsView() {
       <StartupSection />
       <DisplaySection />
       <BackupSection />
+      <section class="settings" aria-label="Updates">
+        <h2>Updates</h2>
+        <Switches items={UPDATES} />
+      </section>
       <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">
         {SETTINGS.map((s) => (
@@ -1201,6 +1207,46 @@ function SettingsView() {
 
 // ---------- shell ----------
 
+const DISMISSED_KEY = "dismissedUpdate";
+
+/** The browser may refuse storage inside the extension's side panel. */
+function dismissedUpdate(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function UpdateNotice() {
+  const { data } = usePoll(api.update, []);
+  const [dismissed, setDismissed] = useState(dismissedUpdate);
+  if (!data || data.latest === null || data.latest === dismissed) return null;
+  const { latest } = data;
+  return (
+    <p class="message" role="status">
+      Version {latest} is available (you have {data.current}).{" "}
+      <a href={data.url} target="_blank" rel="noreferrer noopener">
+        Download
+      </a>{" "}
+      <button
+        type="button"
+        class="link"
+        onClick={() => {
+          setDismissed(latest);
+          try {
+            localStorage.setItem(DISMISSED_KEY, latest);
+          } catch {
+            // It comes back next time.
+          }
+        }}
+      >
+        skip this version
+      </button>
+    </p>
+  );
+}
+
 const TABS = [
   { id: "plays", label: "Plays" },
   { id: "providers", label: "Providers" },
@@ -1225,6 +1271,7 @@ function App() {
       </header>
       <div class="scroll">
         <div class="page">
+          <UpdateNotice />
           <StatusBar />
           <main>{tab === "plays" ? <PlaysView /> : tab === "providers" ? <ProvidersView /> : <SettingsView />}</main>
         </div>

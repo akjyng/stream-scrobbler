@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
+import type { UpdateStatus } from "./update-check.js";
 import type { StreamState } from "./twitch/streams.js";
 import { COVER_DOMAINS, type PlayCovers } from "./metadata/artwork.js";
 import { LASTFM_NOT_SET_UP, type LastfmService } from "./lastfm/service.js";
@@ -41,6 +42,8 @@ export interface ServerDeps {
   readonly artwork?: Pick<PlayCovers, "get">;
   /** The app's own API keys. */
   readonly keys?: KeyStore;
+  /** Whether a newer version has been released. */
+  readonly updates?: { status(): UpdateStatus };
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
 }
@@ -377,6 +380,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     await deps.vods.recheck(play.streamId);
     return repo.getPlay(req.params.id, loadAppSettings(repo));
   });
+
+  app.get("/api/update", () => deps.updates?.status() ?? { current: deps.version, latest: null, url: "" });
 
   app.get("/api/settings", () => loadAppSettings(repo));
 

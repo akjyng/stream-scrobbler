@@ -42,6 +42,7 @@ let repo: Repository;
 let host: ProviderHost;
 let baseUrl: string;
 let close: (() => Promise<void>) | undefined;
+let latestVersion: string | null = null;
 let scrobbled: ScrobbleItem[] = [];
 const fakeLastfm: LastfmApi = {
   authUrl: (cb) => `https://www.last.fm/api/auth/?api_key=K&cb=${encodeURIComponent(cb)}`,
@@ -97,7 +98,7 @@ beforeEach(async () => {
     },
   };
   const keys = new ServiceKeys({ env: {}, repo, onChange: () => undefined, check: (_s, k) => Promise.resolve(k.id === "wrong" ? "refused" : "ok") });
-  const app = await buildServer({ repo, keys, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
+  const app = await buildServer({ repo, keys, updates: { status: () => ({ current: "0.2.0", latest: latestVersion, url: "https://example.com/release" }) }, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -209,6 +210,22 @@ describe("review page: plays", () => {
     expect(repo.getPlay("lost")?.title).toBe("Song a");
     await restore.setInputFiles({ name: "b.json", mimeType: "application/json", buffer: Buffer.from("nonsense") });
     await expect.poll(() => ui().getByRole("alert").textContent()).toContain("isn't a Livestream Scrobbler backup");
+  });
+
+  it("says when there is a new version, until that one is skipped", async () => {
+    const notice = ui().getByText(/Version .* is available/);
+    expect(await notice.count()).toBe(0);
+    latestVersion = "0.3.0";
+    await ui().reload();
+    await expect.poll(() => notice.textContent()).toContain("Version 0.3.0 is available (you have 0.2.0)");
+    await ui().getByRole("button", { name: "skip this version" }).click();
+    await ui().reload();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(await notice.count()).toBe(0);
+    latestVersion = "0.4.0";
+    await ui().reload();
+    await expect.poll(() => notice.count()).toBe(1);
+    latestVersion = null;
   });
 
   it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {

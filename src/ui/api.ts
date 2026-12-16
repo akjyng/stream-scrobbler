@@ -150,6 +150,7 @@ export const api = {
   installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
   exportSongs: async (kind: "backup" | "csv") => (await send("GET", kind === "csv" ? "/api/export.csv" : "/api/backup")).blob(),
   restoreSongs: (backup: unknown) => call<{ added: number; skipped: number }>("POST", "/api/backup/restore", backup),
+  update: () => call<{ current: string; latest: string | null; url: string }>("GET", "/api/update"),
   keys: () => call<KeyStatuses>("GET", "/api/keys"),
   saveKeys: (service: KeyService, keys: { id: string; secret: string }) => call<{ note?: string }>("PUT", `/api/keys/${service}`, keys),
   clearKeys: (service: KeyService) => call<{ note?: string }>("DELETE", `/api/keys/${service}`),

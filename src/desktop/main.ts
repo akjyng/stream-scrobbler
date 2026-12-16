@@ -9,6 +9,7 @@ import { parseEnv } from "node:util";
 import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { loadConfig } from "../app/config.js";
 import { createApp, type App } from "../app/create-app.js";
+import { RELEASES_URL } from "../app/update-check.js";
 import { copyLocalProvider } from "../app/providers/installer.js";
 import { trayItems, trayTooltip, type TrayAction, type TrayState } from "./tray-model.js";
 
@@ -119,6 +120,7 @@ function state(running: App): TrayState {
     provider: { active: status.active, state: status.state },
     lastfmConnected: running.lastfm.status().connected,
     openAtLogin: startup.isEnabled(),
+    update: running.updates.status().latest,
   };
 }
 
@@ -132,6 +134,9 @@ function run(action: TrayAction): void {
       break;
     case "copy-token":
       if (local) void clipboard.writeText(local.pairingToken);
+      break;
+    case "open-release":
+      openExternally(RELEASES_URL);
       break;
     case "open-settings":
       showWindow("settings");
