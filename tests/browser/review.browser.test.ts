@@ -16,6 +16,7 @@ import { buildServer } from "../../src/app/server.js";
 import { originChecker } from "../../src/app/config.js";
 import { LastfmService, type LastfmApi } from "../../src/app/lastfm/service.js";
 import type { ScrobbleItem } from "../../src/core/lastfm.js";
+import { ServiceKeys } from "../../src/app/service-keys.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
 import { DEFAULT_PLAY_SETTINGS, type Play } from "../../src/core/plays.js";
 
@@ -94,7 +95,8 @@ beforeEach(async () => {
       return Promise.resolve({ ok: true as const, id: "extra" });
     },
   };
-  const app = await buildServer({ repo, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
+  const keys = new ServiceKeys({ env: {}, repo, onChange: () => undefined, check: (_s, k) => Promise.resolve(k.id === "wrong" ? "refused" : "ok") });
+  const app = await buildServer({ repo, keys, host, pipeline, pairingToken: "browser-test-token", isAllowedOrigin: (o) => isAllowedOrigin(o), version: "test", lastfm, catalogue, artwork: { get: (p) => (p.title === "Song a" ? "https://is1-ssl.mzstatic.com/a.jpg" : null) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -164,6 +166,23 @@ describe("review page: plays", () => {
     await ui().getByRole("button", { name: "Approved" }).click();
     await expect.poll(() => ui().getByText(/sent automatically/).count()).toBe(1);
     expect(await ui().getByRole("button", { name: "Scrobble now" }).count()).toBe(1);
+  });
+
+  it("saves API keys, refusing wrong ones, and never shows them again", async () => {
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const form = ui().getByRole("form", { name: "Twitch keys" });
+    await form.getByLabel("Client ID").fill("wrong");
+    await form.getByLabel("Client secret").fill("topsecret");
+    await form.getByRole("button", { name: "Save Twitch keys" }).click();
+    await expect.poll(() => ui().getByRole("alert").textContent()).toContain("doesn't accept these keys");
+    await form.getByLabel("Client ID").fill("right");
+    await form.getByRole("button", { name: "Save Twitch keys" }).click();
+    await expect.poll(() => ui().getByRole("button", { name: "Change Twitch keys" }).count()).toBe(1);
+    expect(repo.getKv("keys.twitch")).toContain("topsecret");
+    expect(await ui().content()).not.toContain("topsecret");
+    await ui().getByRole("button", { name: "Remove Twitch keys" }).click();
+    await expect.poll(() => form.count()).toBe(1);
+    expect(repo.getKv("keys.twitch")).toBe("");
   });
 
   it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {

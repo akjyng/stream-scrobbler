@@ -1,7 +1,7 @@
 /** The review page: plays to review, providers, and settings (SPEC §8). */
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, type AppSettings, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
+import { api, type AppSettings, type KeyService, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
 import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
 import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
 
@@ -387,7 +387,7 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string>();
   if (!data) return null;
-  if (!data.configured) return <p class="muted">Last.fm isn't set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env and restart the app (desktop app: Edit API keys… in the tray menu).</p>;
+  if (!data.configured) return <p class="muted">Last.fm isn't set up yet: add its API key under Settings.</p>;
   if (!data.connected) {
     return <p class="warn">{data.needsReconnect ? "Last.fm stopped accepting the stored sign-in." : "Not connected to Last.fm."} Connect under Settings.</p>;
   }
@@ -420,6 +420,117 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   );
 }
 
+const KEY_FORMS: Record<KeyService, { name: string; id: string; secret: string; url: string; steps: string }> = {
+  lastfm: {
+    name: "Last.fm",
+    id: "API key",
+    secret: "Shared secret",
+    url: "https://www.last.fm/api/account/create",
+    steps: "Any application name will do, and the callback URL can stay empty. Then copy the two values it shows here.",
+  },
+  twitch: {
+    name: "Twitch",
+    id: "Client ID",
+    secret: "Client secret",
+    url: "https://dev.twitch.tv/console/apps/create",
+    steps: "Use any name, the redirect URL http://localhost, any category, and client type Confidential. Then open it with Manage, copy the Client ID, and click New Secret.",
+  },
+};
+
+/** API keys of the app itself. Open when there are none; saved keys are never shown. */
+function KeysForm({ service, onSaved }: { service: KeyService; onSaved?: () => void }) {
+  const f = KEY_FORMS[service];
+  const { data, reload } = usePoll(api.keys, [], true);
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad: boolean }>();
+  if (!data) return null;
+  const { source } = data[service];
+  if (source === "env") return <p class="muted">The {f.name} keys come from the .env file. To change them, edit that file and restart the app.</p>;
+
+  const run = (action: Promise<{ note?: string }>, done: string) => {
+    setBusy(true);
+    action.then(
+      (r) => {
+        setMessage({ text: r.note ?? done, bad: false });
+        setId("");
+        setSecret("");
+        setOpen(false);
+        setBusy(false);
+        reload();
+        onSaved?.();
+      },
+      (e: unknown) => {
+        setMessage({ text: e instanceof Error ? e.message : String(e), bad: true });
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <>
+      {source === "stored" && !open ? (
+        <div class="actions">
+          <button type="button" onClick={() => setOpen(true)}>
+            Change {f.name} keys
+          </button>
+          <button type="button" class="danger" disabled={busy} onClick={() => run(api.clearKeys(service), "Keys removed.")}>
+            Remove {f.name} keys
+          </button>
+        </div>
+      ) : (
+        <form
+          class="keys"
+          aria-label={`${f.name} keys`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(api.saveKeys(service, { id, secret }), "Keys saved and accepted.");
+          }}
+        >
+          <p>
+            <a href={f.url} target="_blank" rel="noreferrer noopener">
+              Create a {f.name} application
+            </a>
+            . <span class="muted">{f.steps}</span>
+          </p>
+          <label>
+            {f.id} <input value={id} autoComplete="off" spellcheck={false} required onInput={(e) => setId(e.currentTarget.value)} />
+          </label>
+          <label>
+            {f.secret} <input type="password" value={secret} autoComplete="off" required onInput={(e) => setSecret(e.currentTarget.value)} />
+          </label>
+          <div class="actions">
+            <button type="submit" class="primary" disabled={busy}>
+              {busy ? "Checking…" : `Save ${f.name} keys`}
+            </button>
+            {open && (
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+      {message !== undefined && (
+        <p class={message.bad ? "bad" : "message"} role={message.bad ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TwitchSection() {
+  return (
+    <section class="settings" aria-label="Twitch">
+      <h2>Twitch</h2>
+      <p class="muted">Optional: adds the time into the broadcast and a VOD link to each song.</p>
+      <KeysForm service="twitch" />
+    </section>
+  );
+}
+
 function LastfmSection() {
   const { data, error, reload } = usePoll<LastfmStatus>(api.lastfm, []);
   const [message, setMessage] = useState<string>();
@@ -442,7 +553,7 @@ function LastfmSection() {
     <section class="settings" aria-label="Last.fm">
       <h2>Last.fm</h2>
       {!data.configured ? (
-        <p class="muted">Not set up: add LASTFM_API_KEY and LASTFM_SHARED_SECRET to .env (from your Last.fm API account) and restart the app. In the desktop app, use Edit API keys… in the tray menu.</p>
+        <p class="muted">Scrobbling needs a free Last.fm API key.</p>
       ) : data.connected ? (
         <p>
           Connected as <strong>{data.user}</strong>.{" "}
@@ -463,6 +574,7 @@ function LastfmSection() {
           </button>
         </p>
       )}
+      <KeysForm service="lastfm" onSaved={reload} />
       {data.configured && <Switches items={AUTO_SCROBBLE} />}
       {data.blockedUntil !== null && <p class="warn">Waiting after a Last.fm error until {new Date(data.blockedUntil).toLocaleTimeString()}.</p>}
       {data.lastRun && <p class="muted">Last scrobble ({new Date(data.lastRun.at).toLocaleString()}): {runSummary(data.lastRun)}</p>}
@@ -902,6 +1014,7 @@ function SettingsView() {
   return (
     <section aria-label="Settings">
       <LastfmSection />
+      <TwitchSection />
       <StartupSection />
       <DisplaySection />
       <h2>Capture and timing</h2>
@@ -950,7 +1063,7 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 function App() {
-  const [tab, setTab] = useState<Tab>("plays");
+  const [tab, setTab] = useState<Tab>(window.location.hash === "#settings" ? "settings" : "plays");
   return (
     <>
       <header class="top">

@@ -485,7 +485,7 @@ is not.
 - Errors: invalid session or token (4, 9, 14, 15, 17) → disconnect and prompt to reconnect;
   operation failed, offline, temporarily unavailable (8, 11, 16), rate limit (29), HTTP 5xx or
   network errors → keep entries approved and back off 1, 2, 4 … 60 minutes; invalid API key,
-  signature or suspended key (10, 13, 26) → stop and point at `.env`; anything else refuses the
+  signature or suspended key (10, 13, 26) → stop and point at the keys; anything else refuses the
   request: a batch is retried one entry at a time, and the entry that still fails is marked
   *failed* with the message.
 - An entry is never sent twice. It leaves *approved* as soon as Last.fm answers for it. If the
@@ -547,7 +547,8 @@ tab:
     and each edit can be undone. Eligibility, stream elapsed time and the VOD link use the
     edited start time and duration.
   - Delete is soft: the play moves to *deleted* and can be restored.
-- **Settings:** thresholds and intervals (§4, §5, §7), Last.fm connect/disconnect.
+- **Settings:** thresholds and intervals (§4, §5, §7), Last.fm and Twitch keys, Last.fm
+  connect/disconnect.
 - **Providers:**
   - lists every provider in `providers.json` with name, version, API version, official or
     unofficial, load status (or the reason it failed), capabilities, and usage today/total;
@@ -562,8 +563,11 @@ tab:
 
 ## 9. Security and privacy
 
-- Core secrets (Twitch client id/secret, Last.fm API key/secret) live only in the local app's
-  `.env`; the extension has none.
+- Core secrets (Twitch client id/secret, Last.fm API key/secret) are entered on the settings page
+  and stored in the SQLite file, or given as environment variables (`.env`), which take
+  precedence. The app checks them with the service before saving and refuses ones it rejects.
+  The API only says where each pair comes from, never the keys. The extension has none.
+  Changing the Last.fm API key disconnects the account, as a session belongs to its key.
 - Provider settings, secrets included, are entered in the settings page and stored in the
   SQLite file. Alternatively, they can be given as environment variables
   `SCROBBLER_PROVIDER_<ID>_<KEY>`, which take precedence. Stored secrets are never returned by
@@ -585,7 +589,7 @@ tab:
 
 ## 10. Configuration
 
-`.env` (core secrets and port); `data/providers.json` (which providers to load, §3.4); and
+`.env` (port, and optionally the core secrets, §9); `data/providers.json` (which providers to load, §3.4); and
 settings in SQLite (editable in the UI, including per-provider settings):
 
 | Setting | Default |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { envTemplate, trayItems, trayTooltip, type TrayState } from "../../../src/desktop/tray-model.js";
+import { trayItems, trayTooltip, type TrayState } from "../../../src/desktop/tray-model.js";
 
 const state: TrayState = { pending: 3, approved: 2, provider: { active: "audd", state: "ready" }, lastfmConnected: true, openAtLogin: false };
 const labels = (s: TrayState) => trayItems(s).map((i) => (i.kind === "separator" ? "-" : i.label));
@@ -12,7 +12,7 @@ describe("trayItems", () => {
       "-",
       "Recognition: audd, ready",
       "Copy pairing token",
-      "Edit API keys…",
+      "Settings",
       "Open data folder",
       "Start with Windows",
       "-",
@@ -47,13 +47,5 @@ describe("trayTooltip", () => {
   it("summarises what is waiting", () => {
     expect(trayTooltip(state)).toBe("Livestream Scrobbler: 3 to review, 2 queued");
     expect(trayTooltip({ ...state, pending: 0, approved: 0 })).toBe("Livestream Scrobbler: nothing waiting");
-  });
-});
-
-describe("envTemplate", () => {
-  it("holds only placeholders the app treats as not configured", () => {
-    const values = envTemplate().split(/\r?\n/).filter((l) => /^[A-Z]/.test(l)).map((l) => l.split("=")[1]);
-    expect(values.length).toBe(4);
-    for (const v of values) expect(v).toMatch(/^your-/);
   });
 });

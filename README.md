@@ -25,6 +25,7 @@ Download these from the [latest release](https://github.com/akjyng/stream-scrobb
 3. **Connect them:** right-click the app's tray icon, choose *Copy pairing token*, and paste it into
    the extension's settings (**⚙**).
 4. **Choose a provider** in the app under **Providers**.
+5. **Add your Last.fm key** (and, optionally, Twitch keys) in the app under **Settings**.
 
 The rest of this page covers running from source, and how everything works.
 
@@ -37,7 +38,6 @@ The rest of this page covers running from source, and how everything works.
 git clone <this repo> && cd stream-scrobbler
 git config core.hooksPath .githooks     # enable the gitleaks pre-commit hook
 npm install
-cp .env.example .env                    # then fill in your API credentials
 ```
 
 ## Running the local app
@@ -89,7 +89,7 @@ app isn't code-signed, so Windows SmartScreen may warn the first time.
 
 - **Closing the window** keeps it running in the tray (under the **^** hidden icons).
 - **Left-click** the icon to open the window. **Right-click** it for *Songs to review*, *Queued
-  for Last.fm* (approved songs, ready to send), *Copy pairing token*, *Edit API keys…*,
+  for Last.fm* (approved songs, ready to send), *Copy pairing token*, *Settings*,
   *Start with Windows*, *Restart* and *Quit*.
 - **Data** lives in `%APPDATA%\Livestream Scrobbler\data`, separate from the `data/` folder
   that `npm start` uses. Run only one of the two at a time: they share a port.
@@ -178,8 +178,8 @@ the id from `chrome://extensions`, or in Firefox the **Internal UUID** shown in
 `about:debugging` (it changes each time a temporary add-on is loaded).
 
 ## Twitch stream times and VOD links
-With `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env` (create an application at
-https://dev.twitch.tv/console/apps, client type *Confidential*), each play records the
+Add Twitch keys under **Settings → Twitch** (create an application at
+https://dev.twitch.tv/console/apps, client type *Confidential*). Each play then records the
 Twitch stream it was heard on, how far into the broadcast the song started, and a link to
 that moment in the channel's VOD (when the channel keeps VODs). The music is often silent in
 VODs: Twitch mutes copyrighted songs, and many streamers keep music out of their VODs entirely
@@ -192,13 +192,9 @@ next to the link looks again.
 
 ## Scrobbling to Last.fm
 1. Create an API account at https://www.last.fm/api/account/create (any application name;
-   the callback URL can be left empty). Put the **API key** and **Shared secret** in `.env`:
-   ```
-   LASTFM_API_KEY=...
-   LASTFM_SHARED_SECRET=...
-   ```
-   and restart the app. `npm run test:live` checks them with one harmless signed request.
-2. In the review page, **Settings → Connect Last.fm**, and approve access on the Last.fm page
+   the callback URL can be left empty). Enter the **API key** and **Shared secret** under
+   **Settings → Last.fm**. The app checks them with Last.fm before saving.
+2. Still there, click **Connect Last.fm**, and approve access on the Last.fm page
    that opens. You come back to a page saying "Connected as …". The session is stored in
    `data/scrobbler.db` and lasts until you disconnect or revoke it on Last.fm.
 3. Approve plays, then **Approved → Scrobble approved**. Or turn on **Settings → Scrobble approved
@@ -216,6 +212,12 @@ filtered artist). If Last.fm's daily limit is hit, plays stay approved and you c
 later. A play is never sent twice: if Last.fm's answer can't be read, or the app stopped while
 sending, the play is marked *Failed* with a note to check your Last.fm profile before approving
 it again.
+
+## API keys in a file instead
+Keys can also be set as environment variables or in a `.env` file (copy `.env.example`): in the
+project folder for `npm start`, or in the data folder for the desktop app. The names are
+`LASTFM_API_KEY`, `LASTFM_SHARED_SECRET`, `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. Keys in
+the file win over keys saved in the app, and changes need a restart.
 
 ## Development commands
 ```bash

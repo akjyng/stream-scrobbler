@@ -43,6 +43,7 @@ export interface ScrobbleRun {
   readonly error?: string;
 }
 
+export const LASTFM_NOT_SET_UP = "Last.fm isn't set up: add its API key under Settings.";
 const SESSION_KEY = "lastfm.session";
 const RECONNECT_KEY = "lastfm.needsReconnect";
 const SENDING_KEY = "lastfm.sending";
@@ -57,7 +58,7 @@ const UNKNOWN_NOTE = "Last.fm's answer couldn't be read, so this may or may not 
 
 export interface LastfmServiceOptions {
   readonly repo: Repository;
-  /** Undefined when LASTFM_API_KEY / LASTFM_SHARED_SECRET aren't set. */
+  /** Undefined while there are no API keys. Read on each use: keys can be added while running. */
   readonly api: LastfmApi | undefined;
   readonly now?: () => number;
   readonly newState?: () => string;
@@ -187,7 +188,7 @@ export class LastfmService {
     };
 
     const api = this.opts.api;
-    if (!api) return finish("Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env and restart.");
+    if (!api) return finish(LASTFM_NOT_SET_UP);
     const session = this.session();
     if (!session) return finish("Not connected to Last.fm: connect in Settings.");
     if (this.blockedUntil !== null && this.blockedUntil > this.now()) {
@@ -233,7 +234,7 @@ export class LastfmService {
           this.backOff();
           return `${e.message}. Will be able to try again after ${new Date(this.blockedUntil ?? 0).toISOString()}.`;
         case "config":
-          return `${e.message}. Check LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env.`;
+          return `${e.message}. Check the Last.fm keys.`;
         case "rejected":
           if (batch.length > 1) {
             for (const item of batch) {
@@ -298,7 +299,7 @@ export class LastfmService {
   }
 
   private requireApi(): LastfmApi {
-    if (!this.opts.api) throw new Error("Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env and restart.");
+    if (!this.opts.api) throw new Error(LASTFM_NOT_SET_UP);
     return this.opts.api;
   }
 }

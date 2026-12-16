@@ -12,8 +12,9 @@ import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
 import type { StreamState } from "./twitch/streams.js";
 import { COVER_DOMAINS, type PlayCovers } from "./metadata/artwork.js";
-import type { LastfmService } from "./lastfm/service.js";
+import { LASTFM_NOT_SET_UP, type LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
+import { KEY_SERVICES, type KeyPair, type KeyService, type KeyStatus, type KeyUpdate } from "./service-keys.js";
 import type { RecognitionPipeline } from "./pipeline.js";
 import type { ProviderHost } from "./providers/host.js";
 
@@ -30,15 +31,23 @@ export interface ServerDeps {
   readonly startup?: StartupControl;
   /** Whether a channel is live; absent when Twitch isn't configured. */
   readonly streams?: { current(channel: string): Promise<StreamState> };
-  /** VOD lookups; absent when Twitch isn't configured. */
-  readonly vods?: { recheck(streamId: string): Promise<unknown> };
+  /** VOD lookups; undefined while Twitch isn't set up. Read on each use. */
+  readonly vods?: { recheck(streamId: string): Promise<unknown> } | undefined;
   /** Folder with the built review page (index.html, app.js, …). */
   readonly uiDir?: string;
   readonly lastfm?: LastfmService;
   /** Album covers for the review page. */
   readonly artwork?: Pick<PlayCovers, "get">;
+  /** The app's own API keys. */
+  readonly keys?: KeyStore;
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
+}
+
+export interface KeyStore {
+  status(service: KeyService): KeyStatus;
+  save(service: KeyService, keys: KeyPair): Promise<KeyUpdate>;
+  clear(service: KeyService): KeyUpdate;
 }
 
 export interface StartupControl {
@@ -59,6 +68,9 @@ export interface ProviderCatalogue {
   install(packageName: string): Promise<{ ok: true; id?: string; note?: string } | { ok: false; error: string }>;
 }
 
+const keyParam = z.enum(KEY_SERVICES);
+const keyText = z.string().trim().regex(/^[A-Za-z0-9]{1,200}$/, "must be letters and digits only");
+const keysBody = z.strictObject({ id: keyText, secret: keyText });
 const startupBody = z.strictObject({ enabled: z.boolean() });
 const installBody = z.strictObject({ package: z.string().min(1).max(214) });
 
@@ -173,10 +185,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get("/api/health", () => ({ ok: true, version: deps.version }));
 
   const lastfm = deps.lastfm;
-  const notConfigured = "Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET in .env and restart.";
   app.get("/api/lastfm", () => lastfm?.status() ?? { configured: false, connected: false, user: null, needsReconnect: false, blockedUntil: null, lastRun: null });
   app.post("/api/lastfm/connect", (req, reply) => {
-    if (!lastfm?.status().configured) return reply.code(409).send({ error: notConfigured });
+    if (!lastfm?.status().configured) return reply.code(409).send({ error: LASTFM_NOT_SET_UP });
     // The Host header is already checked to be loopback; Last.fm sends the browser back there.
     return { url: lastfm.startAuth(`http://${req.headers.host ?? "127.0.0.1"}`) };
   });
@@ -185,7 +196,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { ok: true };
   });
   app.post("/api/lastfm/scrobble", async (_req, reply) => {
-    if (!lastfm) return reply.code(409).send({ error: notConfigured });
+    if (!lastfm) return reply.code(409).send({ error: LASTFM_NOT_SET_UP });
     return lastfm.scrobbleApproved();
   });
   // Last.fm redirects the browser here after sign-in: a top-level navigation, so no pairing
@@ -194,7 +205,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { state, token } = req.query;
     const page = (code: number, title: string, body: string) =>
       reply.code(code).type("text/html; charset=utf-8").header("cache-control", "no-store").header("referrer-policy", "no-referrer").send(messagePage(title, body));
-    if (!lastfm?.status().configured) return page(409, "Last.fm isn't configured", notConfigured);
+    if (!lastfm?.status().configured) return page(409, "Last.fm isn't configured", LASTFM_NOT_SET_UP);
     if (typeof state !== "string" || typeof token !== "string" || state === "" || token === "") {
       return page(400, "Last.fm sign-in failed", "The link is missing its parameters. Start again from Settings.");
     }
@@ -330,7 +341,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const play = repo.getPlay(req.params.id);
     if (!play) return reply.code(404).send({ error: "no such play" });
     if (play.streamId === null) return reply.code(409).send({ error: "this play has no Twitch stream, so there is no VOD to look for" });
-    if (!deps.vods) return reply.code(409).send({ error: "Twitch is not configured (TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET)" });
+    if (!deps.vods) return reply.code(409).send({ error: "Twitch isn't set up: add its keys under Settings" });
     await deps.vods.recheck(play.streamId);
     return repo.getPlay(req.params.id, loadAppSettings(repo));
   });
@@ -353,6 +364,24 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (!deps.startup) return reply.code(409).send({ error: "only the desktop app can start with the computer" });
     deps.startup.setEnabled(b.data.enabled);
     return startupState(); // what the system says now, which may differ from what was asked
+  });
+
+  // Whether each service has keys, never the keys themselves.
+  const keyStatus = () => Object.fromEntries(KEY_SERVICES.map((s) => [s, deps.keys?.status(s) ?? { source: "unset" }]));
+  app.get("/api/keys", keyStatus);
+  app.put<{ Params: { service: string } }>("/api/keys/:service", async (req, reply) => {
+    const service = keyParam.safeParse(req.params.service);
+    if (!service.success || !deps.keys) return reply.code(404).send({ error: "no such service" });
+    const b = keysBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    const r = await deps.keys.save(service.data, b.data);
+    return r.ok ? r : badRequest(reply, r.error);
+  });
+  app.delete<{ Params: { service: string } }>("/api/keys/:service", (req, reply) => {
+    const service = keyParam.safeParse(req.params.service);
+    if (!service.success || !deps.keys) return reply.code(404).send({ error: "no such service" });
+    const r = deps.keys.clear(service.data);
+    return r.ok ? r : badRequest(reply, r.error);
   });
 
   app.get("/api/providers", () => host.list());

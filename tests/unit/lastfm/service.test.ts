@@ -71,8 +71,8 @@ describe("LastfmService: connecting", () => {
   it("reports when Last.fm isn't configured", async () => {
     const { service } = setup({ configured: false, connected: false });
     expect(service.status()).toMatchObject({ configured: false, connected: false });
-    expect(() => service.startAuth("http://127.0.0.1:8790")).toThrow(/not configured/);
-    expect((await service.scrobbleApproved()).error).toMatch(/not configured/);
+    expect(() => service.startAuth("http://127.0.0.1:8790")).toThrow(/isn't set up/);
+    expect((await service.scrobbleApproved()).error).toMatch(/isn't set up/);
   });
 
   it("connects through the web auth flow with a one-time state", async () => {

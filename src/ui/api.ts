@@ -100,6 +100,9 @@ export interface ProviderInfo {
   usage?: { today: number; total: number };
 }
 
+export type KeyService = "lastfm" | "twitch";
+export type KeyStatuses = Record<KeyService, { source: "env" | "stored" | "unset" }>;
+
 export interface AvailableProvider {
   package: string;
   name?: string;
@@ -128,6 +131,9 @@ export const api = {
   scrobble: () => call<ScrobbleRun>("POST", "/api/lastfm/scrobble"),
   availableProviders: () => call<AvailableProvider[]>("GET", "/api/providers/available"),
   installProvider: (pkg: string) => call<{ ok: true; id?: string; note?: string }>("POST", "/api/providers/install", { package: pkg }),
+  keys: () => call<KeyStatuses>("GET", "/api/keys"),
+  saveKeys: (service: KeyService, keys: { id: string; secret: string }) => call<{ note?: string }>("PUT", `/api/keys/${service}`, keys),
+  clearKeys: (service: KeyService) => call<{ note?: string }>("DELETE", `/api/keys/${service}`),
   startup: () => call<{ supported: boolean; enabled: boolean }>("GET", "/api/startup"),
   setStartup: (enabled: boolean) => call<{ supported: boolean; enabled: boolean }>("PUT", "/api/startup", { enabled }),
   settings: () => call<AppSettings>("GET", "/api/settings"),

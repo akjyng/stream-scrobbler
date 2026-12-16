@@ -68,6 +68,59 @@ describe("createApp", () => {
     expect(await res.json()).toMatchObject({ configured });
   });
 
+  it("takes API keys from the settings page, checks them and uses them at once", async () => {
+    const asked: string[] = [];
+    const reply = (body: object, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+    const app = await createApp({ port: 0, dataDir: dir, dbPath: join(dir, "scrobbler.db"), extensionId: undefined }, {
+      env: {},
+      fetch: (input, init) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        asked.push(new URL(url).hostname);
+        if (url.includes("audioscrobbler")) {
+          const good = new URLSearchParams(init?.body as string).get("api_key")?.startsWith("good") === true;
+          return good ? reply({ token: "t" }) : reply({ error: 10, message: "Invalid API key" }, 403);
+        }
+        if (url.includes("id.twitch.tv")) return reply({ access_token: "a", expires_in: 3600 });
+        return reply({ data: [] });
+      },
+    });
+    apps.push(app);
+    const address = await app.listen();
+    const call = async (method: string, path: string, body?: object) => {
+      const res = await fetch(`${address}${path}`, {
+        method,
+        headers: { "x-scrobbler-token": app.pairingToken, ...(body && { "content-type": "application/json" }) },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, text: await res.text() };
+    };
+
+    expect((await call("PUT", "/api/keys/lastfm", { id: "bad", secret: "s3cret" })).status).toBe(400);
+    expect(app.lastfm.status().configured).toBe(false);
+    expect((await call("PUT", "/api/keys/lastfm", { id: " good ", secret: "s3cret" })).status).toBe(200);
+    expect(app.lastfm.status().configured).toBe(true);
+    expect((await call("GET", "/api/keys")).text).toBe('{"lastfm":{"source":"stored"},"twitch":{"source":"unset"}}');
+
+    app.host.updateSettings("audd", { apiToken: "t" });
+    await app.host.setActive("audd");
+    const config = async () => (await call("GET", "/api/capture-config?channel=chan")).text;
+    expect(await config()).not.toContain('"live"');
+    expect((await call("PUT", "/api/keys/twitch", { id: "c", secret: "d" })).status).toBe(200);
+    expect(await config()).toContain('"live":false');
+    expect(asked).toContain("api.twitch.tv");
+
+    // A session belongs to the key it was made with.
+    app.repo.setKv("lastfm.session", JSON.stringify({ name: "me", key: "SK" }));
+    await call("PUT", "/api/keys/lastfm", { id: "good", secret: "other" });
+    expect(app.lastfm.status().connected).toBe(true);
+    await call("PUT", "/api/keys/lastfm", { id: "good2", secret: "other" });
+    expect(app.lastfm.status().connected).toBe(false);
+    expect((await call("DELETE", "/api/keys/lastfm")).status).toBe(200);
+    expect(app.lastfm.status().configured).toBe(false);
+    expect((await call("PUT", "/api/keys/other", { id: "a", secret: "b" })).status).toBe(404);
+    expect((await call("PUT", "/api/keys/lastfm", { id: "a b", secret: "b" })).status).toBe(400);
+  });
+
   it("installs a provider listed as available from a local folder, with real npm, and loads it", async () => {
     const src = join(dir, "..", `${dir.split("/").pop() ?? "x"}-provider`);
     await mkdir(src, { recursive: true });

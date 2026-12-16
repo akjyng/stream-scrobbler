@@ -65,6 +65,8 @@ input, select { font: inherit; padding: .3rem .4rem; border: 1px solid var(--lin
 input[type="checkbox"] { width: auto; align-self: start; }
 .provider { border: 1px solid var(--line); border-radius: 8px; padding: .8rem; margin: .8rem 0; }
 .settings { display: flex; flex-direction: column; gap: .7rem; max-width: 34rem; margin-top: .6rem; }
+.keys { display: flex; flex-direction: column; gap: .5rem; }
+.keys p { margin: 0; }
 .field { display: flex; flex-direction: column; gap: .15rem; }
 @media (max-width: 40rem) {
   .play { grid-template: "cover what when" auto "actions actions actions" auto / 48px minmax(0, 1fr) auto; }

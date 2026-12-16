@@ -2,7 +2,6 @@
  * Desktop app: runs the local app in the background with a tray icon, and shows the review
  * page in a window. Closing the window leaves it running; Quit is in the tray menu.
  */
-import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +10,7 @@ import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, shell, Tray, 
 import { loadConfig } from "../app/config.js";
 import { createApp, type App } from "../app/create-app.js";
 import { copyLocalProvider } from "../app/providers/installer.js";
-import { envTemplate, trayItems, trayTooltip, type TrayAction, type TrayState } from "./tray-model.js";
+import { trayItems, trayTooltip, type TrayAction, type TrayState } from "./tray-model.js";
 
 const NAME = "Livestream Scrobbler";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -28,6 +27,7 @@ let tray: Tray | undefined;
 let quitting = false;
 
 const dataDir = process.env.SCROBBLER_DATA_DIR ?? join(app.getPath("userData"), "data");
+/** Optional: keys can also be given in a file, which wins over the settings page. */
 const keysFile = join(dataDir, ".env");
 const logFile = join(dataDir, "app.log");
 
@@ -49,7 +49,7 @@ function openExternally(url: string): void {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
 }
 
-function showWindow(list?: "pending" | "approved"): void {
+function showWindow(list?: "pending" | "approved" | "settings"): void {
   // The changing query forces a full load: the page reads the list from the address on start.
   const url = list === undefined ? `${baseUrl}/` : `${baseUrl}/?opened=${String(Date.now())}#${list}`;
   if (window) {
@@ -133,11 +133,8 @@ function run(action: TrayAction): void {
     case "copy-token":
       if (local) void clipboard.writeText(local.pairingToken);
       break;
-    case "edit-keys":
-      if (!existsSync(keysFile)) writeFileSync(keysFile, envTemplate());
-      // ".env" has no default program on Windows.
-      if (process.platform === "win32") spawn("notepad.exe", [keysFile], { detached: true, stdio: "ignore" }).unref();
-      else void shell.openPath(keysFile);
+    case "open-settings":
+      showWindow("settings");
       break;
     case "open-data":
       void shell.openPath(dataDir);

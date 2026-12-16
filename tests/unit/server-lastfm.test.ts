@@ -78,7 +78,7 @@ describe("server: Last.fm", () => {
     const { app } = await setup(false);
     const r = await app.inject({ method: "POST", url: "/api/lastfm/connect", headers: auth });
     expect(r.statusCode).toBe(409);
-    expect(r.json<{ error: string }>().error).toMatch(/LASTFM_API_KEY/);
+    expect(r.json<{ error: string }>().error).toMatch(/Settings/);
   });
 
   it("scrobbles approved plays and disconnects", async () => {

@@ -34,3 +34,4 @@ replaced is marked **Superseded** and links to its replacement rather than being
 | 0026 | [Fewer clips once a song is confirmed](0026-fewer-clips-once-confirmed.md) | Accepted |
 | 0027 | [Automatic listening in Firefox](0027-automatic-listening.md) | Accepted |
 | 0028 | [Automatic scrobbling of approved songs](0028-automatic-scrobbling.md) | Accepted |
+| 0029 | [Last.fm and Twitch keys in the settings page](0029-api-keys-in-settings.md) | Accepted |

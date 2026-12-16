@@ -12,7 +12,7 @@ const TIMEOUT_MS = 15_000;
 /**
  * - session: the session key or auth token is invalid/expired/unauthorised → reconnect.
  * - transient / rate-limited: try again later with back-off.
- * - config: the API key/secret are wrong or suspended → fix .env.
+ * - config: the API key/secret are wrong or suspended → fix them.
  * - rejected: the request itself was refused (e.g. invalid parameters) → mark the entry failed.
  */
 export type LastfmErrorKind = "session" | "transient" | "rate-limited" | "config" | "rejected";

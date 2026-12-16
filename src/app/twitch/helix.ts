@@ -68,6 +68,11 @@ export class HelixClient {
     this.now = options.now ?? Date.now;
   }
 
+  /** Ask Twitch for a token, to see whether it accepts the keys. Throws an "auth" HelixError if not. */
+  async checkCredentials(): Promise<void> {
+    await this.getToken(true);
+  }
+
   async getStream(login: string): Promise<LiveStream | null> {
     const body = await this.get("streams", { user_login: login.toLowerCase() });
     const parsed = streamsSchema.safeParse(body);
@@ -120,7 +125,7 @@ export class HelixClient {
       body: new URLSearchParams({ client_id: this.options.clientId, client_secret: this.options.clientSecret, grant_type: "client_credentials" }),
     });
     if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new HelixError("auth", "Twitch rejected the client id or secret: check TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET");
+      throw new HelixError("auth", "Twitch rejected the client id or secret: check the Twitch keys");
     }
     if (!res.ok) throw new HelixError("unavailable", `Twitch token endpoint returned HTTP ${String(res.status)}`);
     const parsed = tokenSchema.safeParse(await res.json().catch(() => undefined));

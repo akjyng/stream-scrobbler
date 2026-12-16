@@ -1,5 +1,5 @@
 /** Wires the app together: data directory, database, providers, pipeline and HTTP server. */
-import { LastfmClient } from "./lastfm/client.js";
+import { LastfmClient, LastfmError } from "./lastfm/client.js";
 import { LastfmService } from "./lastfm/service.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,8 +21,9 @@ import { installLocalProvider, type InstallResult } from "./providers/installer.
 import { ProviderHost } from "./providers/host.js";
 import { loadProviders } from "./providers/loader.js";
 import type { Env } from "./providers/settings.js";
+import { KEY_SERVICES, ServiceKeys, type KeyPair, type KeyService } from "./service-keys.js";
 import { buildServer, type StartupControl } from "./server.js";
-import { HelixClient } from "./twitch/helix.js";
+import { HelixClient, HelixError } from "./twitch/helix.js";
 import { StreamTracker } from "./twitch/streams.js";
 import { VodResolver } from "./twitch/vods.js";
 
@@ -118,14 +119,42 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.log && { log: deps.log }),
   });
 
-  const twitchId = deps.env.TWITCH_CLIENT_ID?.trim() ?? "";
-  const twitchSecret = deps.env.TWITCH_CLIENT_SECRET?.trim() ?? "";
-  // Unset, empty or still the .env.example placeholder ("your-…") means not configured.
-  const twitchConfigured = [twitchId, twitchSecret].every((v) => v !== "" && !v.startsWith("your-"));
-  const helix = twitchConfigured ? new HelixClient({ clientId: twitchId, clientSecret: twitchSecret, fetch: deps.fetch }) : undefined;
-  if (!helix) deps.log?.("info", "Twitch is not configured: plays get no stream times or VOD links");
-  const streams = new StreamTracker(helix, { refreshSec: () => loadAppSettings(repo).streamRefreshSec });
-  const vods = helix ? new VodResolver(helix, repo, deps.log ? { log: deps.log } : {}) : undefined;
+  // Keys can be added or changed on the settings page, so the clients are looked up on each use.
+  let helix: HelixClient | undefined;
+  let lastfmClient: LastfmClient | undefined;
+  const helixFor = (k: KeyPair) => new HelixClient({ clientId: k.id, clientSecret: k.secret, fetch: deps.fetch });
+  const lastfmFor = (k: KeyPair) => new LastfmClient({ apiKey: k.id, sharedSecret: k.secret, fetch: deps.fetch });
+  const keys = new ServiceKeys({
+    env: deps.env,
+    repo,
+    check: async (service, pair) => {
+      try {
+        await (service === "twitch" ? helixFor(pair) : lastfmFor(pair)).checkCredentials();
+        return "ok";
+      } catch (e) {
+        return (e instanceof LastfmError && e.kind === "config") || (e instanceof HelixError && e.kind === "auth") ? "refused" : "unreachable";
+      }
+    },
+    onChange: (service, before, after) => {
+      connect(service);
+      if (service === "twitch") streams.reset();
+      // A Last.fm session only works with the API key it was made with.
+      else if (after === undefined || (before !== undefined && before.id !== after.id)) lastfm.disconnect();
+    },
+  });
+  const connect = (service: KeyService) => {
+    const pair = keys.get(service);
+    if (service === "twitch") helix = pair && helixFor(pair);
+    else lastfmClient = pair && lastfmFor(pair);
+  };
+  for (const service of KEY_SERVICES) connect(service);
+  if (!helix) deps.log?.("info", "Twitch isn't set up: plays get no stream times or VOD links");
+  const streams = new StreamTracker(() => helix, { refreshSec: () => loadAppSettings(repo).streamRefreshSec });
+  const vods = new VodResolver(
+    { findArchive: (userId, streamId) => helix?.findArchive(userId, streamId) ?? Promise.reject(new Error("Twitch isn't set up")) },
+    repo,
+    deps.log ? { log: deps.log } : {},
+  );
 
   const coverSources = [new ItunesSource(deps.fetch), new DeezerSource(deps.fetch), new ProviderArtwork(host)];
   const covers = new PlayCovers(new ArtworkLookup(new FallbackArtwork(coverSources), repo));
@@ -136,7 +165,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     repo,
     host,
     streams,
-    ...(vods && { vods }),
+    vods,
     durations: new DurationLookup([new ItunesSource(deps.fetch)], repo),
     playSettings: () => loadAppSettings(repo),
     artwork,
@@ -148,14 +177,12 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     ...(deps.log && { log: deps.log }),
   });
 
-  const lastfmKey = deps.env.LASTFM_API_KEY?.trim() ?? "";
-  // LASTFM_API_SECRET is accepted as an alias: Last.fm's account page calls it "Shared secret".
-  const lastfmSecret = (deps.env.LASTFM_SHARED_SECRET ?? deps.env.LASTFM_API_SECRET)?.trim() ?? "";
-  const lastfmConfigured = [lastfmKey, lastfmSecret].every((v) => v !== "" && !v.startsWith("your-"));
-  if (!lastfmConfigured) deps.log?.("info", "Last.fm is not configured: set LASTFM_API_KEY and LASTFM_SHARED_SECRET to scrobble");
+  if (!lastfmClient) deps.log?.("info", "Last.fm isn't set up: add its API key under Settings to scrobble");
   const lastfm = new LastfmService({
     repo,
-    api: lastfmConfigured ? new LastfmClient({ apiKey: lastfmKey, sharedSecret: lastfmSecret, fetch: deps.fetch }) : undefined,
+    get api() {
+      return lastfmClient;
+    },
     ...(deps.log && { log: (level: "info" | "warn", message: string) => deps.log?.(level, message) }),
   });
 
@@ -169,7 +196,10 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     version: VERSION,
     streams,
     ...(deps.uiDir !== undefined && { uiDir: deps.uiDir }),
-    ...(vods && { vods }),
+    get vods() {
+      return helix && vods;
+    },
+    keys,
     ...(deps.startup && { startup: deps.startup }),
     lastfm,
     artwork,
@@ -188,7 +218,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
 
   const timer = setInterval(() => {
     pipeline.tick().catch((e: unknown) => deps.log?.("error", `tick failed: ${e instanceof Error ? e.message : String(e)}`));
-    vods?.tick().catch((e: unknown) => deps.log?.("error", `VOD tick failed: ${e instanceof Error ? e.message : String(e)}`));
+    if (helix) vods.tick().catch((e: unknown) => deps.log?.("error", `VOD tick failed: ${e instanceof Error ? e.message : String(e)}`));
     if (loadAppSettings(repo).autoScrobble) void lastfm.autoScrobble();
   }, TICK_MS);
   timer.unref();

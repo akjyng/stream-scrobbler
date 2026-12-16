@@ -31,7 +31,7 @@ describe("StreamTracker", () => {
   it("looks a channel up once and caches it for the refresh interval", async () => {
     let now = T0;
     const helix = fakeHelix([live, null]);
-    const tracker = new StreamTracker(helix, { refreshSec: () => 120, now: () => now });
+    const tracker = new StreamTracker(() => helix, { refreshSec: () => 120, now: () => now });
     expect(await tracker.current("chan")).toEqual({ status: "live", stream: live });
     now += 60_000;
     await tracker.current("chan");
@@ -44,23 +44,24 @@ describe("StreamTracker", () => {
   it("keeps the last known live stream when Twitch errors, and reports unknown with none", async () => {
     let now = T0;
     const helix = fakeHelix([live, new HelixError("unavailable", "down")]);
-    const tracker = new StreamTracker(helix, { refreshSec: () => 120, now: () => now });
+    const tracker = new StreamTracker(() => helix, { refreshSec: () => 120, now: () => now });
     await tracker.current("chan");
     now += 200_000;
     expect(await tracker.current("chan")).toEqual({ status: "live", stream: live });
-    const fresh = new StreamTracker(fakeHelix([new HelixError("auth", "bad secret")]), { refreshSec: () => 120, now: () => now });
+    const refusing = fakeHelix([new HelixError("auth", "bad secret")]);
+    const fresh = new StreamTracker(() => refusing, { refreshSec: () => 120, now: () => now });
     expect(await fresh.current("chan")).toEqual({ status: "unknown", reason: "bad secret" });
   });
 
   it("without Twitch credentials, reports unknown and calls nothing", async () => {
-    const tracker = new StreamTracker(undefined, { refreshSec: () => 120 });
-    expect(await tracker.current("chan")).toEqual({ status: "unknown", reason: "Twitch is not configured (TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET)" });
+    const tracker = new StreamTracker(() => undefined, { refreshSec: () => 120 });
+    expect(await tracker.current("chan")).toEqual({ status: "unknown", reason: "Twitch isn't set up: add its keys under Settings" });
   });
 
   it("does not retry a failing lookup on every clip", async () => {
     let now = T0;
     const helix = fakeHelix([new HelixError("unavailable", "down"), live]);
-    const tracker = new StreamTracker(helix, { refreshSec: () => 120, now: () => now });
+    const tracker = new StreamTracker(() => helix, { refreshSec: () => 120, now: () => now });
     await tracker.current("chan");
     now += 30_000;
     await tracker.current("chan");
