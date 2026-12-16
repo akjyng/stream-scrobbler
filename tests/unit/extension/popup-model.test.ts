@@ -71,3 +71,11 @@ describe("popupView", () => {
     expect(popupView({ ...base, app: { kind: "ok", provider: "audd", providerState: "ready", toReview: 1 } }).review).toBe("1 play to review");
   });
 });
+
+describe("popupView: request limit", () => {
+  const app = { kind: "ok", provider: "audd", providerState: "ready", toReview: 0 } as const;
+  it("warns before the limit and says when it is reached", () => {
+    expect(popupView({ ...base, app: { ...app, limit: { used: 85, max: 100, reached: false } } }).app).toEqual({ text: "Connected · audd used 85 of 100 requests", tone: "warn" });
+    expect(popupView({ ...base, app: { ...app, limit: { used: 100, max: 100, reached: true } } }).app).toMatchObject({ text: expect.stringMatching(/reached its limit of 100/) as string, tone: "warn" });
+  });
+});

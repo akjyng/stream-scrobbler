@@ -533,6 +533,10 @@ is not.
   The side panel always says why capture is paused.
 - **Usage.** The host counts calls per provider, per day and in total, and shows them. For
   `billing` `quota`/`per-request` providers, the UI shows usage against the daily cap.
+- **Limit notice.** From 80% of an hourly or daily limit, the page and the extension's menu say how
+  much is used. Once it is used up, the page says that songs aren't being recognised and when
+  requests free up, and how to raise the cap if it is the user's own. This counts the app's
+  requests only, not what is left of the provider's plan.
 - **Twitch.** Uses an app access token (client-credentials). It refreshes the token on 401 and
   respects the `Ratelimit-Remaining` / `Ratelimit-Reset` headers.
 - **Last.fm.** Stays well under its published per-key rate; batches scrobbles.

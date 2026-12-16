@@ -17,7 +17,7 @@ import {
   type SettingValue,
 } from "@stream-scrobbler/provider-api";
 import { deriveCaptureConfig, type CaptureConfig, type CapturePreferences } from "./capture-config.js";
-import { checkLimits, effectiveLimits, recordCall, type CallLog } from "./limits.js";
+import { checkLimits, effectiveLimits, limitNotice, recordCall, type CallLog, type LimitNotice } from "./limits.js";
 import type { LoadedProvider } from "./loader.js";
 import { nextPauseState, type PauseState } from "./pause.js";
 import {
@@ -78,6 +78,8 @@ export interface HostStatus {
   readonly state: "idle" | "ready" | "paused" | "misconfigured";
   readonly pause?: { readonly reason: string; readonly message: string; readonly until: number };
   readonly problems?: readonly SettingProblem[];
+  /** Set when a request limit is used up, or nearly. `yours`: it is the app's daily cap, which the user can change. */
+  readonly limit?: LimitNotice & { readonly yours: boolean };
 }
 
 export interface ProviderInfo {
@@ -280,7 +282,11 @@ export class ProviderHost {
     }
     const settings = resolveSettings(id, provider.manifest.settings, this.options.settingsStore.get(id), this.options.env);
     if (!settings.ok) return { active: id, state: "misconfigured", problems: settings.problems };
-    return { active: id, state: "ready" };
+    const { limits } = provider.manifest;
+    const notice = limitNotice(this.usageFor(id).log, effectiveLimits(limits, this.options.userDailyCap(id)), this.now());
+    if (!notice) return { active: id, state: "ready" };
+    const yours = notice.window === "daily" && (limits.maxPerDay === undefined || notice.max < limits.maxPerDay);
+    return { active: id, state: "ready", limit: { ...notice, yours } };
   }
 
   /** Add a provider loaded after startup (installed from the page). Replaces an entry for the same package. */

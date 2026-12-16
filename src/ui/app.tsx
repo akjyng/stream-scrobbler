@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import { api, LIST_LIMIT, type AppSettings, type KeyService, type LastfmStatus, type Play, type PlayEdit, type ProviderInfo, type ScrobbleRun, type Status } from "./api.js";
 import { formatClock, formatDuration, fromLocalInput, parseDuration, toLocalInput } from "./lib/format.js";
 import { groupByStream, type PlayGroup } from "./lib/group.js";
+import { limitText } from "./lib/limit.js";
 import { formErrors, formUpdate, toFormModel, type FormControl, type FormValue } from "./lib/provider-form.js";
 
 const POLL_MS = 5000;
@@ -56,9 +57,16 @@ function StatusBar() {
           ? `${p.active}: needs settings (${(p.problems ?? []).map((x) => `${x.key}: ${x.message}`).join(", ")})`
           : `${p.active}: ${p.state}`;
   return (
-    <p class={`status ${p.state === "ready" ? "ok" : "warn"}`} role="status">
-      Provider {text}
-    </p>
+    <>
+      <p class={`status ${p.state === "ready" && !p.limit ? "ok" : "warn"}`} role="status">
+        Provider {text}
+      </p>
+      {p.active !== null && p.limit && (
+        <p class={`status ${p.limit.until === null ? "warn" : "bad"}`} role="status">
+          {limitText(p.active, p.limit, (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }))}
+        </p>
+      )}
+    </>
   );
 }
 

@@ -1,5 +1,6 @@
 /** Typed calls to the local app's API, authenticated with the token the page was served with. */
 import type { ProviderManifest, SettingValue } from "@stream-scrobbler/provider-api";
+import type { RequestLimit } from "./lib/limit.js";
 import type { SettingState } from "./lib/provider-form.js";
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="scrobbler-token"]')?.content ?? "";
@@ -92,7 +93,7 @@ export interface PlayEdit {
 }
 
 export interface Status {
-  provider: { active: string | null; state: string; pause?: { reason: string; message: string; until: number | null }; problems?: { key: string; message: string }[] };
+  provider: { active: string | null; state: string; pause?: { reason: string; message: string; until: number | null }; problems?: { key: string; message: string }[]; limit?: RequestLimit };
   captureConfig: { sampleRate: number; channels: number; clipLengthSec: number; captureIntervalSec: number } | null;
 }
 
