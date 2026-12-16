@@ -60,6 +60,11 @@ const provider: RecognitionProvider = {
 export default provider;
 ```
 
+**Covers (optional).** If the service sends an album cover, put its address in `track.artworkUrl`.
+If it can look covers up without a recognition request, implement `findArtwork(track, { fetch,
+signal })` next to `create`. The app only loads images from the servers in `COVER_DOMAINS`
+(`src/app/metadata/artwork.ts`), so a provider with its own image server needs an entry there.
+
 Requirements for a provider to be accepted:
 
 1. **Conformance:** it passes the shared suite from `@stream-scrobbler/provider-testkit`

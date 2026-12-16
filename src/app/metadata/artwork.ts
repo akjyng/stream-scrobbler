@@ -3,6 +3,7 @@
  * looked up in the background, one at a time and slowly, because Apple allows about 20 searches
  * a minute and the length lookups share that allowance. The page picks covers up as it refreshes.
  */
+import type { RecognisedTrack } from "@stream-scrobbler/provider-api";
 import { normaliseText } from "../../core/song-key.js";
 import type { Repository } from "../db/repository.js";
 
@@ -10,7 +11,14 @@ export interface ArtworkQuery {
   readonly artist: string;
   readonly title: string;
   readonly album?: string | null;
+  /** For songs a provider recognised: which one, and what it answered. */
+  readonly providerId?: string;
+  readonly track?: RecognisedTrack;
+  readonly edited?: readonly string[];
 }
+
+/** A play, as far as covers are concerned. */
+export type CoverPlay = ArtworkQuery & Required<Pick<ArtworkQuery, "providerId" | "track" | "edited">>;
 
 export interface ArtworkSource {
   /** An image URL, or undefined if the source has no match. Throws on errors. */
@@ -36,11 +44,38 @@ export function pickCover(query: ArtworkQuery, candidates: readonly CoverCandida
   return (same.find((c) => album !== "" && normaliseText(c.album ?? "") === album) ?? same[0])?.url;
 }
 
-/** `url` if it is an https address on `domain`'s subdomains. The page only loads covers from these. */
-export function coverOn(domain: string, url: string | undefined): string | undefined {
+/** Where covers may come from: Apple, Deezer, Spotify and AudD's song pages. The page loads images from nowhere else. */
+export const COVER_DOMAINS = ["mzstatic.com", "dzcdn.net", "scdn.co", "lis.tn"] as const;
+
+/** `url` if it is an https address on `domain` or a subdomain. */
+export function coverOn(domain: (typeof COVER_DOMAINS)[number], url: string | undefined): string | undefined {
   if (url === undefined || !URL.canParse(url)) return undefined;
   const u = new URL(url);
-  return u.protocol === "https:" && u.hostname.endsWith(`.${domain}`) ? u.href : undefined;
+  return u.protocol === "https:" && (u.hostname === domain || u.hostname.endsWith(`.${domain}`)) ? u.href : undefined;
+}
+
+const allowedCover = (url: string | undefined) => COVER_DOMAINS.map((d) => coverOn(d, url)).find((u) => u !== undefined);
+
+/** Whether the song is still what the provider said: a corrected one needs another cover. */
+const asRecognised = (q: ArtworkQuery) => !["artist", "title", "album"].some((field) => q.edited?.includes(field));
+
+/** The cover the provider sent with its match, or else one that is looked up. */
+export class PlayCovers {
+  constructor(private readonly lookup: Pick<ArtworkLookup, "get">) {}
+
+  get(play: CoverPlay): string | null {
+    return (asRecognised(play) ? allowedCover(play.track.artworkUrl) : undefined) ?? this.lookup.get(play);
+  }
+}
+
+/** Asks the provider that recognised the song, for providers that can find covers separately. */
+export class ProviderArtwork implements ArtworkSource {
+  constructor(private readonly host: { findArtwork(providerId: string, track: RecognisedTrack, signal: AbortSignal): Promise<string | undefined> }) {}
+
+  async lookupArtwork(query: ArtworkQuery, signal: AbortSignal): Promise<string | undefined> {
+    if (query.providerId === undefined || query.track === undefined || !asRecognised(query)) return undefined;
+    return allowedCover(await this.host.findArtwork(query.providerId, query.track, signal));
+  }
 }
 
 /** Asks each source in turn until one has a cover. */

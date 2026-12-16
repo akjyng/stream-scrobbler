@@ -11,7 +11,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { appSettingsSchema, loadAppSettings } from "./app-settings.js";
 import type { StreamState } from "./twitch/streams.js";
-import type { ArtworkLookup } from "./metadata/artwork.js";
+import { COVER_DOMAINS, type PlayCovers } from "./metadata/artwork.js";
 import type { LastfmService } from "./lastfm/service.js";
 import { EDITABLE_FIELDS, type EditableField, type Repository, type ReviewStatus } from "./db/repository.js";
 import type { RecognitionPipeline } from "./pipeline.js";
@@ -36,7 +36,7 @@ export interface ServerDeps {
   readonly uiDir?: string;
   readonly lastfm?: LastfmService;
   /** Album covers for the review page. */
-  readonly artwork?: Pick<ArtworkLookup, "get">;
+  readonly artwork?: Pick<PlayCovers, "get">;
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
 }
@@ -83,7 +83,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 // The page may be framed by the extension's side panel, so no X-Frame-Options.
 const PAGE_CSP =
-  "default-src 'self'; img-src 'self' data: https://*.mzstatic.com https://*.dzcdn.net; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
+  `default-src 'self'; img-src 'self' data: ${COVER_DOMAINS.map((d) => `https://${d} https://*.${d}`).join(" ")}; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
   "frame-ancestors 'self' chrome-extension: moz-extension:; base-uri 'none'; form-action 'none'";
 
 function hostName(host: string | undefined): string {

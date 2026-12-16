@@ -233,7 +233,7 @@ function validateTrack(track: unknown, c: Collector): void {
   }
   if (!isNonEmptyString(track.artist)) c.add("track.artist", "must be a non-empty string");
   if (!isNonEmptyString(track.title)) c.add("track.title", "must be a non-empty string");
-  for (const key of ["album", "providerTrackId", "isrc"] as const) {
+  for (const key of ["album", "providerTrackId", "isrc", "artworkUrl"] as const) {
     if (track[key] !== undefined && typeof track[key] !== "string") c.add(`track.${key}`, "must be a string");
   }
   if (track.releaseYear !== undefined && !Number.isInteger(track.releaseYear)) {

@@ -761,7 +761,7 @@ interface Switch {
 }
 
 const DISPLAY: Switch[] = [
-  { key: "showArtwork", label: "Album covers", help: "Looks covers up on Apple's iTunes, then Deezer, which sends them the song's artist and title." },
+  { key: "showArtwork", label: "Album covers", help: "From the recognition provider, or else searched for on Apple's iTunes and Deezer, which sends them the song's artist and title." },
   { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
   { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },
   { key: "showCanScrobble", label: "“Can scrobble” text", help: "When off, only songs that won't scrobble say so, with the reason." },

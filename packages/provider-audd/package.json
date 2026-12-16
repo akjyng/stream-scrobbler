@@ -1,6 +1,6 @@
 {
   "name": "@stream-scrobbler/provider-audd",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Song recognition through AudD's standard recognition API (paid per request after the free trial).",
   "license": "MIT",
   "private": true,
@@ -20,7 +20,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@stream-scrobbler/provider-api": "^1.0.0"
+    "@stream-scrobbler/provider-api": "^1.1.0"
   },
   "devDependencies": {
     "@stream-scrobbler/provider-testkit": "^1.0.0"

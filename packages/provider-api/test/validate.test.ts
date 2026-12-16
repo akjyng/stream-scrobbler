@@ -90,6 +90,7 @@ describe("validateResult", () => {
     ["negative song offset", { kind: "match", track: { artist: "A", title: "T", songOffsetSec: -3 } }, "track.songOffsetSec"],
     ["infinite duration", { kind: "match", track: { artist: "A", title: "T", durationSec: Infinity } }, "track.durationSec"],
     ["zero duration", { kind: "match", track: { artist: "A", title: "T", durationSec: 0 } }, "track.durationSec"],
+    ["cover that isn't text", { kind: "match", track: { artist: "A", title: "T", artworkUrl: 5 } }, "track.artworkUrl"],
     ["link without url", { kind: "match", track: { artist: "A", title: "T", links: [{ label: "x" }] } }, "track.links[0].url"],
     ["unknown error reason", { kind: "error", reason: "oops", message: "m" }, "reason"],
     ["error without message", { kind: "error", reason: "auth" }, "message"],

@@ -3,6 +3,7 @@
  * Response handling follows the documented shapes: `status: "success"` with `result: null` is a
  * normal "no match"; errors carry `error.error_code` and `error.error_message`.
  */
+import { createHash } from "node:crypto";
 import {
   PROVIDER_API_VERSION,
   defineProvider,
@@ -51,6 +52,30 @@ const isObj = (x: unknown): x is Json => typeof x === "object" && x !== null && 
 const str = (x: unknown): string | undefined => (typeof x === "string" && x.trim() !== "" ? x.trim() : undefined);
 const num = (x: unknown): number | undefined => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : undefined);
 
+/** The cover in the Apple Music or Spotify details, at a size fit for a list. */
+function cover(apple: Json | undefined, spotify: Json | undefined): string | undefined {
+  const template = isObj(apple?.artwork) ? str(apple.artwork.url) : undefined;
+  if (template !== undefined) return template.replace("{w}", "200").replace("{h}", "200");
+  const images = isObj(spotify?.album) && Array.isArray(spotify.album.images) ? spotify.album.images.filter(isObj) : [];
+  const bySize = images.filter((i) => str(i.url) !== undefined).sort((a, b) => (num(a.width) ?? 0) - (num(b.width) ?? 0));
+  return str((bySize.find((i) => (num(i.width) ?? 0) >= 200) ?? bySize.at(-1))?.url);
+}
+
+/** SHA-256 of pictures AudD's song pages show when there is no cover. */
+export const PLACEHOLDERS = new Set(["1de380e4986f00b2141fbdc276c50dd84c783b3ba9f09ab79076370234dd9937"]);
+
+/** The picture of the song's page on lis.tn, which every match links to. Not a recognition request. */
+async function findArtwork(track: RecognisedTrack, opts: { readonly fetch: typeof fetch; readonly signal: AbortSignal }): Promise<string | undefined> {
+  const page = track.links?.map((l) => l.url).find((u) => /^https:\/\/lis\.tn\/[\w-]+$/.test(u));
+  if (page === undefined) return undefined;
+  const url = `${page}?thumb`;
+  const res = await opts.fetch(url, { signal: opts.signal });
+  if (res.status === 429 || res.status >= 500) throw new Error(`lis.tn returned HTTP ${String(res.status)}`);
+  if (!res.ok || res.headers.get("content-type")?.startsWith("image/") !== true) return undefined;
+  const hash = createHash("sha256").update(new Uint8Array(await res.arrayBuffer())).digest("hex");
+  return PLACEHOLDERS.has(hash) ? undefined : url;
+}
+
 function mapTrack(r: Json): RecognisedTrack | undefined {
   const artist = str(r.artist);
   const title = str(r.title);
@@ -68,6 +93,7 @@ function mapTrack(r: Json): RecognisedTrack | undefined {
     { label: "Spotify", url: isObj(spotify?.external_urls) ? str(spotify.external_urls.spotify) : undefined },
   ].flatMap((l) => (l.url === undefined ? [] : [{ label: l.label, url: l.url }]));
   const album = str(r.album);
+  const artworkUrl = cover(apple, spotify);
   return {
     artist,
     title,
@@ -76,6 +102,7 @@ function mapTrack(r: Json): RecognisedTrack | undefined {
     ...(songOffsetSec !== undefined && { songOffsetSec }),
     ...(durationMs !== undefined && { durationSec: durationMs / 1000 }),
     ...(isrc !== undefined && { isrc }),
+    ...(artworkUrl !== undefined && { artworkUrl }),
     ...(links.length > 0 && { links }),
   };
 }
@@ -152,7 +179,7 @@ export default defineProvider({
   manifest: {
     id: "audd",
     name: "AudD",
-    version: "1.0.0",
+    version: "1.1.0",
     apiVersion: PROVIDER_API_VERSION,
     description:
       "Recognises songs with AudD's music recognition API. Needs an AudD API token. Every clip is one request: after the free trial, requests are billed by AudD, so set a daily cap.",
@@ -165,6 +192,7 @@ export default defineProvider({
     ],
     capabilities: { songOffset: true, duration: true },
   },
+  findArtwork,
   create(ctx) {
     return Promise.resolve({ recognise: (clip, { signal }) => recognise(ctx, clip, signal) });
   },

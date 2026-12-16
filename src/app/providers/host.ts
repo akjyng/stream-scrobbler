@@ -11,6 +11,7 @@ import {
   type AudioClip,
   type ProviderInstance,
   type ProviderManifest,
+  type RecognisedTrack,
   type RecognitionProvider,
   type RecognitionResult,
   type SettingValue,
@@ -220,6 +221,15 @@ export class ProviderHost {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * The cover of a song this provider recognised, if it can find one. Needs no settings and no
+   * active provider, and isn't a recognition request. Throws if the provider couldn't tell.
+   */
+  async findArtwork(providerId: string, track: RecognisedTrack, signal: AbortSignal): Promise<string | undefined> {
+    const url: unknown = await this.providers.get(providerId)?.findArtwork?.(track, { fetch: this.options.fetch, signal });
+    return typeof url === "string" ? url : undefined;
   }
 
   /** Change the active provider (or none). Disposes the current instance. */
