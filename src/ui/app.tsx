@@ -105,7 +105,7 @@ function PlaysView() {
   const { data, error, reload } = usePoll(() => api.plays(filter, search), [filter, search], editing !== undefined);
 
   const { data: settings } = usePoll(api.settings, [], true);
-  const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false, canScrobble: settings?.showCanScrobble !== false };
+  const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, streamDetails: settings?.showStreamDetails !== false, artwork: settings?.showArtwork !== false, canScrobble: settings?.showCanScrobble !== false };
 
   const act = (fn: () => Promise<unknown>, done?: string) => {
     fn().then(
@@ -233,6 +233,7 @@ function groupTitle(g: PlayGroup<Play>, showChannel: boolean): string {
 interface Display {
   channel: boolean;
   vodNote: boolean;
+  streamDetails: boolean;
   artwork: boolean;
   canScrobble: boolean;
 }
@@ -269,9 +270,9 @@ function PlayRow({ play: p, show, onEdit, act }: { play: Play; show: Display; on
           )}
         </div>
         <div class="meta">
-          {show.channel && p.channel !== null && <span class="channel">{p.channel} · </span>}
-          {p.streamElapsedSec !== null && <span title="Time into the broadcast">at {formatClock(p.streamElapsedSec)} · </span>}
-          <Vod play={p} showNote={show.vodNote} act={act} />
+          {show.channel && p.channel !== null && <span class="channel">{p.channel}{show.streamDetails && " · "}</span>}
+          {show.streamDetails && p.streamElapsedSec !== null && <span title="Time into the broadcast">at {formatClock(p.streamElapsedSec)} · </span>}
+          {show.streamDetails && <Vod play={p} showNote={show.vodNote} act={act} />}
         </div>
         {p.reviewStatus === "scrobbled" ? (
           <div class="eligibility ok">Scrobbled{p.scrobbledAt !== null && ` ${new Date(p.scrobbledAt).toLocaleString()}`}</div>
@@ -608,7 +609,8 @@ function TwitchSection() {
   return (
     <section class="settings" aria-label="Twitch">
       <h2>Twitch</h2>
-      <p class="muted">Optional: adds the time into the broadcast and a VOD link to each song.</p>
+      <p class="muted">Twitch keys are optional. With them, the app finds when each stream started and its VOD.</p>
+      <Switches items={STREAM_DETAILS} />
       <KeysForm service="twitch" />
     </section>
   );
@@ -1066,6 +1068,8 @@ function BackupSection() {
     </section>
   );
 }
+
+const STREAM_DETAILS: Switch[] = [{ key: "showStreamDetails", label: "Show stream time and VOD link", help: "On each song. They are still recorded while this is off, so you can turn it back on." }];
 
 const UPDATES: Switch[] = [{ key: "checkForUpdates", label: "Check for new versions", help: "Asks GitHub once a day and shows a notice here. Nothing is installed by itself." }];
 

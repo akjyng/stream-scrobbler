@@ -20,6 +20,8 @@ export interface AppSettings extends PlaySettings {
   readonly showArtwork: boolean;
   readonly showChannel: boolean;
   readonly showVodNote: boolean;
+  /** Time into the broadcast and VOD link. They are recorded either way. */
+  readonly showStreamDetails: boolean;
   /** Say so on songs that can be scrobbled. Songs that can't always say why. */
   readonly showCanScrobble: boolean;
   /** Put plays under a heading for each broadcast. */
@@ -43,6 +45,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showArtwork: true,
   showChannel: true,
   showVodNote: true,
+  showStreamDetails: true,
   showCanScrobble: true,
   groupByStream: true,
   checkForUpdates: true,
@@ -63,6 +66,7 @@ export const appSettingsSchema = z.strictObject({
   showArtwork: z.boolean().optional(),
   showChannel: z.boolean().optional(),
   showVodNote: z.boolean().optional(),
+  showStreamDetails: z.boolean().optional(),
   showCanScrobble: z.boolean().optional(),
   groupByStream: z.boolean().optional(),
   checkForUpdates: z.boolean().optional(),
