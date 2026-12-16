@@ -105,8 +105,10 @@ app another way, run `npm run build:ui` once.
 - **Plays** lists plays by state. *To review* holds confirmed plays waiting for you;
   *Unconfirmed* holds songs heard only once so far (possibly false matches).
   - **Approve** marks a play for scrobbling; **Unapprove** puts it back.
-  - **Approve all** approves every song in *To review* that is confirmed and can be scrobbled.
-    **undo** takes it back.
+  - **Approve all** approves every song in *To review* that is confirmed and can be scrobbled,
+    except possible duplicates. **undo** takes it back.
+  - **Possible duplicate** marks a song that is listed twice within 15 minutes. Delete one, or
+    approve both if it really played twice.
   - **Edit** corrects artist, title, album, length, start time (your local time) or the
     VOD link offset for that play. Edited values are underlined; the edit form shows what
     was detected and can undo all edits.

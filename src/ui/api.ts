@@ -50,6 +50,8 @@ export interface Play {
   reviewNote: string | null;
   scrobbledAt: number | null;
   artworkUrl?: string | null;
+  /** Another play of the same song close by. */
+  duplicate?: { id: string; estimatedStart: number; reviewStatus: Play["reviewStatus"] } | null;
 }
 
 export interface ScrobbleRun {

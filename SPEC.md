@@ -546,8 +546,11 @@ tab:
     The list shows the edited values (and marks them); the detected values stay available
     and each edit can be undone. Eligibility, stream elapsed time and the VOD link use the
     edited start time and duration.
-  - "Approve all" approves the listed plays that are confirmed and eligible; the server checks each
-    again. It can be undone for plays not scrobbled yet.
+  - "Approve all" approves the listed plays that are confirmed, eligible and not possible duplicates;
+    the server checks each again. It can be undone for plays not scrobbled yet.
+  - A play is marked as a possible duplicate when another play with the same normalised artist and
+    title (edits included) starts within 15 minutes. Deleted, rejected and unconfirmed plays don't
+    count as the other one. It is only a hint: both can still be approved one by one.
   - Delete is soft: the play moves to *deleted* and can be restored.
 - **Settings:** thresholds and intervals (§4, §5, §7), Last.fm and Twitch keys, Last.fm
   connect/disconnect.

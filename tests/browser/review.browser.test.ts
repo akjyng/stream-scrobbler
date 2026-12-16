@@ -228,6 +228,15 @@ describe("review page: plays", () => {
     expect(repo.listApprovedPlays()).toEqual([]);
   });
 
+  it("warns about a possible duplicate until one of them is deleted", async () => {
+    repo.upsertPlay(play("a2", { track: { artist: "Daft Punk", title: "Song a (Remastered)", durationSec: 200 }, estimatedStart: NOW - 4 * 60_000 }), { channel: "chan" });
+    const twin = row("Song a (Remastered)");
+    await expect.poll(() => twin.count(), { timeout: 8000 }).toBe(1);
+    expect(await twin.textContent()).toContain("Possible duplicate");
+    await twin.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => ui().getByText(/^Possible duplicate:/).count()).toBe(0);
+  });
+
   it("opens on the list named in the address", async () => {
     await ui().goto(`${baseUrl}/?opened=1#unconfirmed`);
     await expect.poll(() => row("Song c").count()).toBe(1);

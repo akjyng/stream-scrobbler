@@ -1,6 +1,7 @@
 /** All SQL lives here. Callers work with domain types; rows never leak out. */
 import type { DatabaseSync } from "node:sqlite";
 import type { RecognisedTrack, RecognitionResult, SettingValue } from "@stream-scrobbler/provider-api";
+import { findDuplicates, type DuplicateCandidate } from "../../core/duplicates.js";
 import { playedSec, type Play, type PlayState } from "../../core/plays.js";
 import { scrobbleEligibility, type Eligibility } from "../../core/eligibility.js";
 import { timestampProblem } from "../../core/lastfm.js";
@@ -80,6 +81,13 @@ export interface PlayRecord {
   readonly reviewNote: string | null;
   /** When it was scrobbled (UTC ms). */
   readonly scrobbledAt: number | null;
+}
+
+/** Another play of the same song, close enough that it may be the same one. */
+export interface DuplicateInfo {
+  readonly id: string;
+  readonly estimatedStart: number;
+  readonly reviewStatus: ReviewStatus;
 }
 
 export type VodInfo =
@@ -301,6 +309,28 @@ export class Repository {
       .prepare(`SELECT ${PLAY_COLUMNS} ${where} ORDER BY p.estimated_start DESC LIMIT ?`)
       .all(...params, options.limit ?? 500) as unknown as PlayRow[];
     return rows.map((r) => toRecord(r, timing, this.now()));
+  }
+
+  /** Possible duplicates by play id. Deleted and rejected plays are left out. */
+  listDuplicates(): Map<string, DuplicateInfo> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, artist, title, estimated_start, edits_json, review_status, confirmed FROM plays
+         WHERE deleted_at IS NULL AND review_status != 'rejected'`,
+      )
+      .all() as unknown as { id: string; artist: string; title: string; estimated_start: number; edits_json: string | null; review_status: ReviewStatus; confirmed: number }[];
+    const candidates = rows.map((r): DuplicateCandidate & { status: ReviewStatus } => {
+      const edits = (r.edits_json === null ? {} : JSON.parse(r.edits_json)) as PlayEdits;
+      return {
+        id: r.id,
+        artist: edits.artist ?? r.artist,
+        title: edits.title ?? r.title,
+        start: edits.estimatedStart ?? r.estimated_start,
+        counts: r.confirmed === 1 || r.review_status !== "pending",
+        status: r.review_status,
+      };
+    });
+    return new Map([...findDuplicates(candidates)].map(([id, d]) => [id, { id: d.id, estimatedStart: d.start, reviewStatus: d.status }]));
   }
 
   /** Apply reviewer edits, and drop the edits named in `revert`. False if there is no such play. */

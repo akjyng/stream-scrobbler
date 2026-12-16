@@ -104,7 +104,7 @@ function PlaysView() {
     );
   };
 
-  const ready = filter === "pending" ? (data ?? []).filter((p) => p.confirmed && p.eligibility.eligible) : [];
+  const ready = filter === "pending" ? (data ?? []).filter((p) => p.confirmed && p.eligibility.eligible && !p.duplicate) : [];
   const approveAll = () => {
     api.approveAll(ready.map((p) => p.id)).then(
       ({ changed }) => {
@@ -157,7 +157,7 @@ function PlaysView() {
           <button type="button" class="primary" disabled={editing !== undefined} onClick={approveAll}>
             Approve all ({ready.length})
           </button>{" "}
-          <span class="muted">Confirmed songs that can be scrobbled.</span>
+          <span class="muted">Confirmed songs that can be scrobbled, without possible duplicates.</span>
         </p>
       )}
       {filter === "approved" && <ScrobbleBar onDone={reload} />}
@@ -249,6 +249,11 @@ function PlayRow({ play: p, show, onEdit, act }: { play: Play; show: Display; on
             </span>
           )}
         </div>
+        {p.duplicate && p.reviewStatus !== "scrobbled" && !p.deleted && (
+          <div class="note warn">
+            Possible duplicate: the same song is also listed at {new Date(p.duplicate.estimatedStart).toLocaleTimeString()} ({p.duplicate.reviewStatus === "pending" ? "to review" : p.duplicate.reviewStatus}).
+          </div>
+        )}
         {p.reviewNote !== null && <div class={`note ${p.reviewStatus === "approved" ? "warn" : "bad"}`}>{p.reviewNote}</div>}
       </div>
       <div class="when" title={`${start.toISOString().replace("T", " ").slice(0, 19)} UTC${p.startApproximate ? " (approximate)" : ""}`}>

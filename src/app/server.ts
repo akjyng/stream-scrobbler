@@ -302,7 +302,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       },
       settings,
     );
-    return plays.map((p) => ({ ...p, artworkUrl: settings.showArtwork ? (deps.artwork?.get(p) ?? null) : null }));
+    const duplicates = repo.listDuplicates();
+    return plays.map((p) => ({ ...p, duplicate: duplicates.get(p.id) ?? null, artworkUrl: settings.showArtwork ? (deps.artwork?.get(p) ?? null) : null }));
   });
 
   app.patch<{ Params: { id: string } }>("/api/plays/:id", (req, reply) => {
@@ -342,9 +343,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.post("/api/plays/approve", (req, reply) => {
     const b = bulkBody.safeParse(req.body);
     if (!b.success) return badRequest(reply, zodMessage(b.error));
+    const duplicates = repo.listDuplicates();
     const ready = (id: string) => {
       const p = repo.getPlay(id);
-      return p !== undefined && !p.deleted && p.confirmed && p.eligibility.eligible;
+      return p !== undefined && !p.deleted && p.confirmed && p.eligibility.eligible && !duplicates.has(id);
     };
     return { changed: b.data.ids.filter((id) => ready(id) && repo.setReviewStatus(id, "approved", ["pending"]) === "ok") };
   });
