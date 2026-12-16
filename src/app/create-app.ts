@@ -158,6 +158,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     pairingToken,
     isAllowedOrigin: (origin) => originChecker({ port: boundPort, extensionId: config.extensionId })(origin),
     version: VERSION,
+    streams,
     ...(deps.uiDir !== undefined && { uiDir: deps.uiDir }),
     ...(vods && { vods }),
     lastfm,

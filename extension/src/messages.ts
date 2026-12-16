@@ -21,14 +21,23 @@ export interface PopupReply {
 export interface StoredOptions {
   readonly appUrl: string;
   readonly token: string;
+  /** Firefox only: start listening when a Twitch channel opens. */
+  readonly autoListen: boolean;
+  /** Channels to do that for; empty means all. */
+  readonly autoChannels: readonly string[];
 }
+
+/** Sites the extension needs in Firefox, where the user grants them. */
+export const LISTEN_ORIGINS = ["https://*.twitch.tv/*", "http://127.0.0.1/*", "http://localhost/*"];
 
 export const DEFAULT_APP_URL = "http://127.0.0.1:8790";
 
 export async function loadOptions(): Promise<StoredOptions> {
-  const v = await chrome.storage.local.get(["appUrl", "token"]);
+  const v = await chrome.storage.local.get(["appUrl", "token", "autoListen", "autoChannels"]);
   return {
     appUrl: typeof v.appUrl === "string" && v.appUrl !== "" ? v.appUrl : DEFAULT_APP_URL,
     token: typeof v.token === "string" ? v.token : "",
+    autoListen: v.autoListen === true,
+    autoChannels: Array.isArray(v.autoChannels) ? v.autoChannels.filter((c) => typeof c === "string") : [],
   };
 }

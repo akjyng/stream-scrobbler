@@ -30,7 +30,7 @@ function appLine(input: PopupInput): PopupView["app"] {
     case "unknown":
       return { text: "Checking the app…", tone: "warn" };
     case "unreachable":
-      return { text: `The app isn't running at ${a.url}. Start it with npm start.`, tone: "bad" };
+      return { text: `The app isn't running at ${a.url}. Start it, then try again.`, tone: "bad" };
     case "bad-token":
       return { text: "The app rejected the pairing token: copy it again into settings (⚙).", tone: "bad" };
     case "ok":
