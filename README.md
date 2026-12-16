@@ -120,8 +120,8 @@ app another way, run `npm run build:ui` once.
   off album covers, the Twitch channel, the "music may be silent" note and the "can scrobble" text
   (songs that won't scrobble still say why). The desktop app can also be set to start with Windows.
 
-Album covers come from Apple's iTunes Search API, which receives each song's artist and title;
-the images load from Apple's servers. Turn covers off to stop both.
+Album covers come from Apple's iTunes Search API, or from Deezer when Apple has none. They receive
+the song's artist and title, and the images load from their servers. Turn covers off to stop both.
 
 Once a song is confirmed, clips are taken less often (at most 75 s apart instead of 30), which
 saves recognition requests. Change it with *Interval once confirmed* under **Settings**.

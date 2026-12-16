@@ -10,7 +10,8 @@ import { dailyCapFor, loadAppSettings } from "./app-settings.js";
 import { originChecker, type AppConfig } from "./config.js";
 import { openDatabase } from "./db/database.js";
 import { Repository } from "./db/repository.js";
-import { ArtworkLookup } from "./metadata/artwork.js";
+import { ArtworkLookup, FallbackArtwork } from "./metadata/artwork.js";
+import { DeezerSource } from "./metadata/deezer.js";
 import { DurationLookup } from "./metadata/duration-lookup.js";
 import { ItunesSource } from "./metadata/itunes.js";
 import { RecognitionPipeline } from "./pipeline.js";
@@ -126,7 +127,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
   const streams = new StreamTracker(helix, { refreshSec: () => loadAppSettings(repo).streamRefreshSec });
   const vods = helix ? new VodResolver(helix, repo, deps.log ? { log: deps.log } : {}) : undefined;
 
-  const covers = new ArtworkLookup(new ItunesSource(deps.fetch), repo);
+  const covers = new ArtworkLookup(new FallbackArtwork([new ItunesSource(deps.fetch), new DeezerSource(deps.fetch)]), repo);
   // Turning covers off also stops the lookups.
   const artwork: Pick<ArtworkLookup, "get"> = { get: (query) => (loadAppSettings(repo).showArtwork ? covers.get(query) : null) };
 

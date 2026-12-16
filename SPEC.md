@@ -306,7 +306,8 @@ If the provider doesn't return a duration, the core looks it up through an inter
 are cached. This chain is an internal interface and not a plugin point: see record 0018 for
 why.
 
-**Album covers** for the review page come from the same iTunes Search API. They are looked up in
+**Album covers** for the review page come from the same iTunes Search API, then
+from Deezer's search API if that has none. They are looked up in
 the background as soon as a song is recognised, one every 4 seconds at most, and cached (misses for a week). A cover is used only
 when the title and main artist match, preferring the play's album. The user can turn them off,
 which also stops the lookups.

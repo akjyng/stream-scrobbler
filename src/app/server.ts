@@ -83,7 +83,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 // The page may be framed by the extension's side panel, so no X-Frame-Options.
 const PAGE_CSP =
-  "default-src 'self'; img-src 'self' data: https://*.mzstatic.com; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
+  "default-src 'self'; img-src 'self' data: https://*.mzstatic.com https://*.dzcdn.net; style-src 'self' 'unsafe-inline'; connect-src 'self'; " +
   "frame-ancestors 'self' chrome-extension: moz-extension:; base-uri 'none'; form-action 'none'";
 
 function hostName(host: string | undefined): string {

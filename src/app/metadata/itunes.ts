@@ -1,7 +1,7 @@
 /** Track duration and album cover from Apple's public iTunes Search API (no key; keep volume low, ~20/min). */
 import { z } from "zod";
 import { normaliseText } from "../../core/song-key.js";
-import type { ArtworkQuery, ArtworkSource } from "./artwork.js";
+import { coverOn, pickCover, type ArtworkQuery, type ArtworkSource } from "./artwork.js";
 import type { MetadataSource, TrackQuery } from "./duration-lookup.js";
 
 const responseSchema = z.object({
@@ -16,29 +16,20 @@ const responseSchema = z.object({
   ),
 });
 
-/** "A, B & C" and "A feat. B" → "a": services credit guests differently. */
-const mainArtist = (artist: string) => normaliseText(artist.split(/,|;|&|\+|\s(?:feat\.?|ft\.?|featuring|and|x|with)\s/i)[0] ?? artist);
-
-/** Apple's image address at 200 px, or undefined if it isn't on Apple's image servers. */
-function coverUrl(url: string | undefined): string | undefined {
-  if (url === undefined || !URL.canParse(url)) return undefined;
-  const u = new URL(url);
-  if (u.protocol !== "https:" || !u.hostname.endsWith(".mzstatic.com")) return undefined;
-  return u.href.replace("100x100bb", "200x200bb");
-}
-
 export class ItunesSource implements MetadataSource, ArtworkSource {
   constructor(private readonly fetchFn: typeof fetch = fetch) {}
 
   async lookupArtwork(query: ArtworkQuery, signal: AbortSignal): Promise<string | undefined> {
-    const title = normaliseText(query.title);
-    const album = normaliseText(query.album ?? "");
-    const covers = (await this.search(query, signal)).flatMap((r) => {
-      const url = coverUrl(r.artworkUrl100);
-      const same = normaliseText(r.trackName) === title && mainArtist(r.artistName) === mainArtist(query.artist);
-      return same && url !== undefined ? [{ url, album: normaliseText(r.collectionName ?? "") }] : [];
-    });
-    return (covers.find((c) => album !== "" && c.album === album) ?? covers[0])?.url;
+    const results = await this.search(query, signal);
+    return pickCover(
+      query,
+      results.map((r) => ({
+        artist: r.artistName,
+        title: r.trackName,
+        album: r.collectionName,
+        url: coverOn("mzstatic.com", r.artworkUrl100)?.replace("100x100bb", "200x200bb"),
+      })),
+    );
   }
 
   async lookupDuration(query: TrackQuery, signal: AbortSignal): Promise<number | undefined> {
