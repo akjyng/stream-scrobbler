@@ -165,6 +165,18 @@ describe("review page: plays", () => {
     expect(await row("Song a").getByRole("link", { name: /VOD at/ }).getAttribute("title")).toContain("may be silent");
   });
 
+  it("can hide the stream time and VOD link", async () => {
+    await expect.poll(() => row("Song a").getByRole("link", { name: /VOD at/ }).count()).toBe(1);
+    await ui().getByRole("button", { name: "Settings" }).click();
+    await ui().getByRole("checkbox", { name: /Show stream time and VOD link/ }).uncheck();
+    await expect.poll(() => loadAppSettings(repo).showStreamDetails).toBe(false);
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    await expect.poll(() => row("Song a").getByRole("link", { name: /VOD at/ }).count()).toBe(0);
+    expect(await row("Song a").getByTitle("Time into the broadcast").count()).toBe(0);
+    expect(await row("Song b").textContent()).not.toContain("no stream data");
+  });
+
   it("has a switch for automatic scrobbling, off at first", async () => {
     repo.setKv("lastfm.session", JSON.stringify({ name: "listener", key: "SK" }));
     await ui().getByRole("button", { name: "Settings" }).click();

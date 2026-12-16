@@ -203,6 +203,8 @@ that moment in the channel's VOD (when the channel keeps VODs). The music is oft
 VODs: Twitch mutes copyrighted songs, and many streamers keep music out of their VODs entirely
 (a separate VOD audio track in OBS). The link still lands at the right moment of the broadcast.
 
+Untick **Show stream time and VOD link** in the same place to hide both; they are still recorded.
+
 The link aims 10 seconds before the song (`vodOffsetSec`, after subtracting
 `streamLatencySec`, 5 s by default). Change either under **Settings**, or shift one play's
 link with **Edit → VOD link offset**. If a VOD wasn't found yet or was deleted, **recheck**
