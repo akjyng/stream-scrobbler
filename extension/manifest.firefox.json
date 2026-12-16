@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Livestream Scrobbler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Captures short audio clips from a Twitch tab and sends them to your local Livestream Scrobbler app for song recognition.",
   "browser_specific_settings": {
     "gecko": {
       "id": "livestream-scrobbler@akjyng",
       "strict_min_version": "140.0",
+      "update_url": "https://github.com/akjyng/stream-scrobbler/releases/latest/download/updates.json",
       "data_collection_permissions": {
         "required": [
           "websiteContent",

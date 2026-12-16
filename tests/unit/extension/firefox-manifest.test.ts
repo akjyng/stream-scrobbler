@@ -7,11 +7,12 @@ describe("Firefox manifest", () => {
   const manifest = read("manifest.firefox.json");
 
   it("declares what it sends, on a Firefox version that asks for consent", () => {
-    // The id must never change once published: updates are matched by it.
+    // The id and update_url must never change once published: installed copies rely on both.
     expect(manifest.browser_specific_settings).toEqual({
       gecko: {
         id: "livestream-scrobbler@akjyng",
         strict_min_version: "140.0",
+        update_url: "https://github.com/akjyng/stream-scrobbler/releases/latest/download/updates.json",
         data_collection_permissions: { required: ["websiteContent", "browsingActivity"] },
       },
     });

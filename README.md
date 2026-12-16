@@ -12,6 +12,22 @@ SQLite database.
 > Last.fm scrobbling have been used on real streams. Chrome capture is built but has not been
 > tried on a live stream yet.
 
+## Install
+Download these from the [latest release](https://github.com/akjyng/stream-scrobbler/releases/latest):
+
+1. **The app (Windows):** unzip `livestream-scrobbler-windows-….zip` and run **Livestream
+   Scrobbler.exe** ([more](#desktop-app-windows)). On Linux or macOS, run it from source, as below.
+2. **The extension:**
+   - **Firefox:** open the `.xpi` file in Firefox and confirm. It updates itself.
+   - **Chrome:** unzip `livestream-scrobbler-chrome-….zip`, open `chrome://extensions`, turn on
+     **Developer mode**, click **Load unpacked** and choose the folder. To update, replace the
+     folder's contents and click reload.
+3. **Connect them:** right-click the app's tray icon, choose *Copy pairing token*, and paste it into
+   the extension's settings (**⚙**).
+4. **Choose a provider** in the app under **Providers**.
+
+The rest of this page covers running from source, and how everything works.
+
 ## Requirements
 - Node.js 22.13+ (developed on 26; uses the built-in `node:sqlite`) and npm
 - [gitleaks](https://github.com/gitleaks/gitleaks) (used by the pre-commit secret scan)
