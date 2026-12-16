@@ -87,7 +87,7 @@ function PlaysView() {
   const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
 
   const { data: settings } = usePoll(api.settings, [], true);
-  const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false };
+  const show: Display = { channel: settings?.showChannel !== false, vodNote: settings?.showVodNote !== false, artwork: settings?.showArtwork !== false, canScrobble: settings?.showCanScrobble !== false };
 
   const act = (fn: () => Promise<unknown>, done?: string) => {
     fn().then(
@@ -156,6 +156,7 @@ interface Display {
   channel: boolean;
   vodNote: boolean;
   artwork: boolean;
+  canScrobble: boolean;
 }
 
 function Cover({ url }: { url: string | null | undefined }) {
@@ -197,9 +198,11 @@ function PlayRow({ play: p, show, onEdit, act }: { play: Play; show: Display; on
         {p.reviewStatus === "scrobbled" ? (
           <div class="eligibility ok">Scrobbled{p.scrobbledAt !== null && ` ${new Date(p.scrobbledAt).toLocaleString()}`}</div>
         ) : (
-          <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
-            {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
-          </div>
+          (show.canScrobble || !p.eligibility.eligible) && (
+            <div class={`eligibility ${p.eligibility.eligible ? "ok" : "warn"}`}>
+              {p.eligibility.eligible ? "Can scrobble" : "Won't scrobble"}: {p.eligibility.reason}
+            </div>
+          )
         )}
         <div class="meta">
           {p.durationSec !== null ? <span class={edited("durationSec")}>{formatDuration(p.durationSec)}</span> : <span>length unknown</span>}
@@ -751,7 +754,43 @@ const DISPLAY: { key: string; label: string; help: string }[] = [
   { key: "showArtwork", label: "Album covers", help: "Looks covers up on Apple's iTunes, which sends it each song's artist and title." },
   { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
   { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },
+  { key: "showCanScrobble", label: "“Can scrobble” text", help: "When off, only songs that won't scrobble say so, with the reason." },
 ];
+
+/** Desktop app only: start with the computer. */
+function StartupSection() {
+  const { data, reload } = usePoll(api.startup, [], true);
+  const [error, setError] = useState<string>();
+  if (!data?.supported) return null;
+  return (
+    <section class="settings" aria-label="Startup">
+      <h2>Startup</h2>
+      <label class="switch">
+        <input
+          type="checkbox"
+          checked={data.enabled}
+          onChange={(e) => {
+            const wanted = e.currentTarget.checked;
+            api
+              .setStartup(wanted)
+              .then((now) => {
+                setError(now.enabled === wanted ? undefined : "Windows didn't accept the change.");
+              })
+              .catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : String(err));
+              })
+              .finally(reload);
+          }}
+        />
+        <span>
+          Start with Windows
+          <small>Starts in the tray when you sign in, without opening this window.</small>
+        </span>
+      </label>
+      {error !== undefined && <p class="bad">Not saved: {error}</p>}
+    </section>
+  );
+}
 
 /** Switches that apply as soon as they're clicked. */
 function DisplaySection() {
@@ -836,6 +875,7 @@ function SettingsView() {
   return (
     <section aria-label="Settings">
       <LastfmSection />
+      <StartupSection />
       <DisplaySection />
       <h2>Capture and timing</h2>
       <form class="settings" onSubmit={submit} aria-label="App settings">

@@ -153,6 +153,19 @@ describe("review page: plays", () => {
     expect(await row("Song a").getByRole("link", { name: /VOD at/ }).getAttribute("title")).toContain("may be silent");
   });
 
+  it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {
+    const short = NOW - 10 * 60_000;
+    repo.upsertPlay(play("short", { heardFrom: short, heardUntil: short + 20_000 }), { channel: "chan" });
+    await expect.poll(() => row("Song a").textContent()).toContain("Can scrobble");
+    await ui().getByRole("button", { name: "Settings" }).click();
+    expect(await ui().getByRole("checkbox", { name: /Start with Windows/ }).count()).toBe(0); // not the desktop app
+    await ui().getByRole("checkbox", { name: /Can scrobble/ }).uncheck();
+    await expect.poll(() => loadAppSettings(repo).showCanScrobble).toBe(false);
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await expect.poll(() => row("Song short").textContent()).toContain("Won't scrobble");
+    await expect.poll(() => row("Song a").textContent()).not.toContain("Can scrobble");
+  });
+
   it("shows single-match plays under Unconfirmed", async () => {
     await ui().getByRole("button", { name: "Unconfirmed" }).click();
     await expect.poll(() => row("Song c").count()).toBe(1);

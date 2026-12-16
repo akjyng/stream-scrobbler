@@ -5,7 +5,7 @@ import { openDatabase } from "../../src/app/db/database.js";
 import { Repository } from "../../src/app/db/repository.js";
 import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
-import { buildServer } from "../../src/app/server.js";
+import { buildServer, type StartupControl } from "../../src/app/server.js";
 import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
 import type { StreamState } from "../../src/app/twitch/streams.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
@@ -15,7 +15,7 @@ const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => { await close?.(); });
 
-async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null = "fake", stream?: StreamState) {
+async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null = "fake", stream?: StreamState, startup?: StartupControl) {
   const now = Date.now();
   const repo = new Repository(openDatabase(":memory:"));
   const fake = createFakeProvider({
@@ -34,6 +34,7 @@ async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null =
   const pipeline = new RecognitionPipeline({ repo, host, durations: { lookup: () => Promise.resolve(undefined) }, playSettings: () => DEFAULT_PLAY_SETTINGS });
   const app = await buildServer({
     repo, host, pipeline, pairingToken: TOKEN, isAllowedOrigin: (o) => o === EXT, version: "test",
+    ...(startup && { startup }),
     ...(stream && { streams: { current: () => Promise.resolve(stream) } }),
     uiDir: fileURLToPath(new URL("../fixtures/ui/", import.meta.url)),
   });
@@ -130,6 +131,25 @@ describe("server: status, capture config, plays", () => {
     });
     const idle = await setup({}, null);
     expect((await idle.app.inject({ method: "GET", url: "/api/capture-config", headers: auth })).statusCode).toBe(409);
+  });
+
+  it("turns starting with the computer on and off, reporting what the system says", async () => {
+    let on = false;
+    let allowed = true;
+    const { app } = await setup({}, "fake", undefined, { isEnabled: () => on, setEnabled: (v) => { if (allowed) on = v; } });
+    const put = (payload: object) => app.inject({ method: "PUT", url: "/api/startup", headers: auth, payload });
+    expect((await app.inject({ method: "GET", url: "/api/startup", headers: auth })).json()).toEqual({ supported: true, enabled: false });
+    expect((await put({ enabled: true })).json()).toEqual({ supported: true, enabled: true });
+    allowed = false;
+    expect((await put({ enabled: false })).json()).toEqual({ supported: true, enabled: true });
+    expect((await put({ enabled: "yes" })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PUT", url: "/api/startup", payload: { enabled: true } })).statusCode).toBe(401);
+  });
+
+  it("can't start with the computer when run from a terminal", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/startup", headers: auth })).json()).toEqual({ supported: false, enabled: false });
+    expect((await app.inject({ method: "PUT", url: "/api/startup", headers: auth, payload: { enabled: true } })).statusCode).toBe(409);
   });
 
   it("says whether a channel is live when asked about one, if it knows", async () => {

@@ -26,6 +26,8 @@ export interface ServerDeps {
   readonly isAllowedOrigin: (origin: string) => boolean;
   readonly version: string;
   readonly now?: () => number;
+  /** Starting with the computer; absent when the app can't arrange it (run from a terminal). */
+  readonly startup?: StartupControl;
   /** Whether a channel is live; absent when Twitch isn't configured. */
   readonly streams?: { current(channel: string): Promise<StreamState> };
   /** VOD lookups; absent when Twitch isn't configured. */
@@ -37,6 +39,11 @@ export interface ServerDeps {
   readonly artwork?: Pick<ArtworkLookup, "get">;
   /** Providers listed as available in providers.json, installable from the page. */
   readonly catalogue?: ProviderCatalogue;
+}
+
+export interface StartupControl {
+  isEnabled(): boolean;
+  setEnabled(on: boolean): void;
 }
 
 export interface AvailableProviderInfo {
@@ -52,6 +59,7 @@ export interface ProviderCatalogue {
   install(packageName: string): Promise<{ ok: true; id?: string; note?: string } | { ok: false; error: string }>;
 }
 
+const startupBody = z.strictObject({ enabled: z.boolean() });
 const installBody = z.strictObject({ package: z.string().min(1).max(214) });
 
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -335,6 +343,16 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (!update.success) return badRequest(reply, zodMessage(update.error));
     repo.setSetting("app", { ...(stored.success ? stored.data : {}), ...update.data });
     return loadAppSettings(repo);
+  });
+
+  const startupState = () => ({ supported: deps.startup !== undefined, enabled: deps.startup?.isEnabled() ?? false });
+  app.get("/api/startup", startupState);
+  app.put("/api/startup", (req, reply) => {
+    const b = startupBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    if (!deps.startup) return reply.code(409).send({ error: "only the desktop app can start with the computer" });
+    deps.startup.setEnabled(b.data.enabled);
+    return startupState(); // what the system says now, which may differ from what was asked
   });
 
   app.get("/api/providers", () => host.list());

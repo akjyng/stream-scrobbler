@@ -20,7 +20,7 @@ import { installLocalProvider, type InstallResult } from "./providers/installer.
 import { ProviderHost } from "./providers/host.js";
 import { loadProviders } from "./providers/loader.js";
 import type { Env } from "./providers/settings.js";
-import { buildServer } from "./server.js";
+import { buildServer, type StartupControl } from "./server.js";
 import { HelixClient } from "./twitch/helix.js";
 import { StreamTracker } from "./twitch/streams.js";
 import { VodResolver } from "./twitch/vods.js";
@@ -49,6 +49,8 @@ export interface AppDeps {
   readonly uiDir?: string;
   /** How to import built-in providers, when they aren't in node_modules. */
   readonly importBundled?: (packageName: string) => Promise<unknown>;
+  /** Starting with the computer, where that is possible. */
+  readonly startup?: StartupControl;
   /** How "Install" on the Providers page installs a local folder. Defaults to npm. */
   readonly installProvider?: (entry: AvailableProvider, options: { readonly dataDir: string }) => Promise<InstallResult>;
 }
@@ -161,6 +163,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     streams,
     ...(deps.uiDir !== undefined && { uiDir: deps.uiDir }),
     ...(vods && { vods }),
+    ...(deps.startup && { startup: deps.startup }),
     lastfm,
     artwork: new ArtworkLookup(new ItunesSource(deps.fetch), repo),
     catalogue: new LocalCatalogue({
