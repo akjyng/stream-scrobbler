@@ -153,6 +153,19 @@ describe("review page: plays", () => {
     expect(await row("Song a").getByRole("link", { name: /VOD at/ }).getAttribute("title")).toContain("may be silent");
   });
 
+  it("has a switch for automatic scrobbling, off at first", async () => {
+    repo.setKv("lastfm.session", JSON.stringify({ name: "listener", key: "SK" }));
+    await ui().getByRole("button", { name: "Settings" }).click();
+    const auto = ui().getByRole("checkbox", { name: /Scrobble approved songs automatically/ });
+    expect(await auto.isChecked()).toBe(false);
+    await auto.check();
+    await expect.poll(() => loadAppSettings(repo).autoScrobble).toBe(true);
+    await ui().getByRole("button", { name: "Plays" }).click();
+    await ui().getByRole("button", { name: "Approved" }).click();
+    await expect.poll(() => ui().getByText(/sent automatically/).count()).toBe(1);
+    expect(await ui().getByRole("button", { name: "Scrobble now" }).count()).toBe(1);
+  });
+
   it("can keep quiet about songs that will scrobble, but not about ones that won't", async () => {
     const short = NOW - 10 * 60_000;
     repo.upsertPlay(play("short", { heardFrom: short, heardUntil: short + 20_000 }), { channel: "chan" });

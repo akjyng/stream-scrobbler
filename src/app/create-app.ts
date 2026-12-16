@@ -187,6 +187,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
   const timer = setInterval(() => {
     pipeline.tick().catch((e: unknown) => deps.log?.("error", `tick failed: ${e instanceof Error ? e.message : String(e)}`));
     vods?.tick().catch((e: unknown) => deps.log?.("error", `VOD tick failed: ${e instanceof Error ? e.message : String(e)}`));
+    if (loadAppSettings(repo).autoScrobble) void lastfm.autoScrobble();
   }, TICK_MS);
   timer.unref();
 
@@ -206,6 +207,7 @@ export async function createApp(config: AppConfig, deps: AppDeps): Promise<App> 
     async close() {
       clearInterval(timer);
       await server.close();
+      await lastfm.idle(); // a song cut off while sending would need checking by hand
       await host.dispose();
       db.close();
     },

@@ -200,7 +200,9 @@ next to the link looks again.
 2. In the review page, **Settings → Connect Last.fm**, and approve access on the Last.fm page
    that opens. You come back to a page saying "Connected as …". The session is stored in
    `data/scrobbler.db` and lasts until you disconnect or revoke it on Last.fm.
-3. Approve plays, then **Approved → Scrobble approved**.
+3. Approve plays, then **Approved → Scrobble approved**. Or turn on **Settings → Scrobble approved
+   songs automatically**: each song is then sent about a minute after you approve it, once it has
+   finished playing. Until then you can still unapprove or edit it.
 
 What gets sent: each approved play that Last.fm will accept: longer than 30 s, heard for half
 its length or 4 minutes (whichever is less), and started within the last 14 days. The

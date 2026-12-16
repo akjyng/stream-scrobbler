@@ -14,6 +14,8 @@ export interface AppSettings extends PlaySettings {
   /** How often to re-check which stream a channel is broadcasting. */
   readonly streamRefreshSec: number;
   readonly clipLengthSec?: number;
+  /** Send approved plays to Last.fm without pressing the button (SPEC §6). */
+  readonly autoScrobble: boolean;
   /** What the review page shows. Covers also send each song's artist and title to Apple. */
   readonly showArtwork: boolean;
   readonly showChannel: boolean;
@@ -33,6 +35,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streamLatencySec: 5,
   vodOffsetSec: -10,
   streamRefreshSec: 120,
+  autoScrobble: false,
   showArtwork: true,
   showChannel: true,
   showVodNote: true,
@@ -50,6 +53,7 @@ export const appSettingsSchema = z.strictObject({
   streamLatencySec: z.number().min(0).max(120).optional(),
   vodOffsetSec: z.number().min(-600).max(600).optional(),
   streamRefreshSec: z.number().min(30).max(3600).optional(),
+  autoScrobble: z.boolean().optional(),
   showArtwork: z.boolean().optional(),
   showChannel: z.boolean().optional(),
   showVodNote: z.boolean().optional(),

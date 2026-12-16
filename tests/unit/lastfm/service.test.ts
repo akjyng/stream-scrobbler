@@ -237,3 +237,116 @@ describe("LastfmService: scrobbling approved plays", () => {
     expect(repo.getKv("lastfm.sending")).toBe("[]");
   });
 });
+
+describe("LastfmService: scrobbling approved plays by itself", () => {
+  const MIN = 60_000;
+  const sentIds = (api: FakeApi) => api.batches.flatMap((b) => b.items.map((i) => i.id));
+
+  it("sends an approved play a minute after first seeing it, not before", async () => {
+    const { repo, api, service, clock } = setup();
+    approve(repo, play("a", 0));
+    await service.autoScrobble();
+    clock.advance(MIN - 1);
+    await service.autoScrobble();
+    expect(sentIds(api)).toEqual([]);
+    clock.advance(1);
+    await service.autoScrobble();
+    await service.autoScrobble();
+    expect(sentIds(api)).toEqual(["a"]);
+    expect(repo.getPlay("a")?.reviewStatus).toBe("scrobbled");
+  });
+
+  it("starts the minute again after an edit, and forgets a play that was unapproved", async () => {
+    const { repo, api, service, clock } = setup();
+    approve(repo, play("a", 0), play("b", 10));
+    await service.autoScrobble();
+    clock.advance(MIN - 1);
+    repo.editPlay("a", { title: "Corrected" }, []);
+    repo.setReviewStatus("b", "pending", ["approved"]);
+    await service.autoScrobble();
+    repo.setReviewStatus("b", "approved", ["pending"]);
+    clock.advance(MIN - 1);
+    await service.autoScrobble();
+    expect(sentIds(api)).toEqual([]);
+    clock.advance(1);
+    await service.autoScrobble();
+    expect(api.batches.flatMap((b) => b.items.map((i) => i.title))).toEqual(["Corrected"]);
+  });
+
+  it("leaves alone plays that aren't approved, can't be scrobbled or are still playing", async () => {
+    const { repo, api, service, clock } = setup();
+    repo.upsertPlay(play("pending", 0), {});
+    approve(repo, play("short", 10, { heardUntil: T0 + 10 * MIN + 20_000 }), play("playing", 20, { closed: false }));
+    await service.autoScrobble();
+    clock.advance(MIN);
+    await service.autoScrobble();
+    expect(api.batches).toEqual([]);
+    expect(service.status().lastRun).toBeNull();
+    repo.upsertPlay(play("playing", 20), {});
+    await service.autoScrobble();
+    clock.advance(MIN);
+    await service.autoScrobble();
+    expect(sentIds(api)).toEqual(["playing"]);
+  });
+
+  it("does nothing while disconnected or waiting after an error", async () => {
+    const off = setup({ connected: false });
+    approve(off.repo, play("a", 0));
+    await off.service.autoScrobble();
+    off.clock.advance(MIN);
+    await off.service.autoScrobble();
+    expect(off.service.status().lastRun).toBeNull();
+
+    const { repo, api, service, clock } = setup();
+    api.script = [new LastfmError("transient", "offline", 11)];
+    approve(repo, play("a", 0));
+    await service.autoScrobble();
+    clock.advance(MIN);
+    await service.autoScrobble();
+    await service.autoScrobble();
+    expect(api.batches).toHaveLength(1);
+    clock.advance(2 * MIN);
+    await service.autoScrobble();
+    expect(api.batches).toHaveLength(2);
+    expect(repo.getPlay("a")?.reviewStatus).toBe("scrobbled");
+  });
+
+  it("doesn't keep retrying an error that needs the user", async () => {
+    const { repo, api, service, clock } = setup();
+    api.script = [new LastfmError("config", "bad key", 10)];
+    approve(repo, play("a", 0));
+    await service.autoScrobble();
+    clock.advance(MIN);
+    await service.autoScrobble();
+    clock.advance(10 * MIN);
+    await service.autoScrobble();
+    expect(api.batches).toHaveLength(1);
+  });
+
+  it("carries on at once after reconnecting", async () => {
+    const { repo, api, service, clock } = setup();
+    api.script = [new LastfmError("session", "expired", 9)];
+    approve(repo, play("a", 0));
+    await service.autoScrobble();
+    clock.advance(MIN);
+    await service.autoScrobble();
+    expect(service.status().needsReconnect).toBe(true);
+    service.startAuth("http://127.0.0.1:8790");
+    await service.completeAuth("state1", "TOKEN");
+    await service.autoScrobble();
+    expect(repo.getPlay("a")?.reviewStatus).toBe("scrobbled");
+  });
+
+  it("lets the button send everything, even during an automatic pass, without sending twice", async () => {
+    const { repo, api, service, clock } = setup();
+    approve(repo, play("a", 0));
+    await service.autoScrobble();
+    clock.advance(MIN);
+    approve(repo, play("b", 10));
+    const auto = service.autoScrobble();
+    const run = await service.scrobbleApproved();
+    await auto;
+    expect(run.scrobbled).toBe(1);
+    expect(sentIds(api)).toEqual(["a", "b"]);
+  });
+});

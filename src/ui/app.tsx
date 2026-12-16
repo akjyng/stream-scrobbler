@@ -383,6 +383,7 @@ function runSummary(r: ScrobbleRun): string {
 
 function ScrobbleBar({ onDone }: { onDone: () => void }) {
   const { data } = usePoll<LastfmStatus>(api.lastfm, [], true);
+  const { data: settings } = usePoll(api.settings, [], true);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string>();
   if (!data) return null;
@@ -407,9 +408,9 @@ function ScrobbleBar({ onDone }: { onDone: () => void }) {
   return (
     <div class="scrobble-bar">
       <button type="button" class="primary" disabled={busy} onClick={run}>
-        {busy ? "Scrobbling…" : "Scrobble approved"}
+        {busy ? "Scrobbling…" : settings?.autoScrobble === true ? "Scrobble now" : "Scrobble approved"}
       </button>{" "}
-      <span class="muted">as {data.user}. Each play is sent once, timed at its estimated start.</span>
+      <span class="muted">as {data.user}. {settings?.autoScrobble === true ? "Songs here are sent automatically, about a minute after you approve them and once they finish." : "Each play is sent once, timed at its estimated start."}</span>
       {result !== undefined && (
         <p class="message" role="status">
           {result}
@@ -462,6 +463,7 @@ function LastfmSection() {
           </button>
         </p>
       )}
+      {data.configured && <Switches items={AUTO_SCROBBLE} />}
       {data.blockedUntil !== null && <p class="warn">Waiting after a Last.fm error until {new Date(data.blockedUntil).toLocaleTimeString()}.</p>}
       {data.lastRun && <p class="muted">Last scrobble ({new Date(data.lastRun.at).toLocaleString()}): {runSummary(data.lastRun)}</p>}
       {message !== undefined && (
@@ -750,7 +752,15 @@ const SETTINGS: { key: string; label: string; help: string }[] = [
   { key: "streamRefreshSec", label: "Stream refresh (s)", help: "How often to re-check which Twitch stream is live." },
 ];
 
-const DISPLAY: { key: string; label: string; help: string }[] = [
+interface Switch {
+  key: string;
+  label: string;
+  help: string;
+  /** Until the app says otherwise; on unless given. */
+  initially?: boolean;
+}
+
+const DISPLAY: Switch[] = [
   { key: "showArtwork", label: "Album covers", help: "Looks covers up on Apple's iTunes, which sends it each song's artist and title." },
   { key: "showChannel", label: "Twitch channel", help: "The channel each song was heard on." },
   { key: "showVodNote", label: "“Music may be silent” note", help: "The reminder next to VOD links. It stays in the link's tooltip." },
@@ -792,19 +802,27 @@ function StartupSection() {
   );
 }
 
-/** Switches that apply as soon as they're clicked. */
-function DisplaySection() {
+const AUTO_SCROBBLE: Switch[] = [
+  {
+    key: "autoScrobble",
+    label: "Scrobble approved songs automatically",
+    help: "Sends each song about a minute after you approve it, once it has finished playing. You still approve every song yourself.",
+    initially: false,
+  },
+];
+
+/** Saved settings that apply as soon as they're clicked. */
+function Switches({ items }: { items: readonly Switch[] }) {
   const { data, reload } = usePoll(api.settings, [], true);
   const [error, setError] = useState<string>();
   if (!data) return null;
   return (
-    <section class="settings" aria-label="Display">
-      <h2>Display</h2>
-      {DISPLAY.map((d) => (
+    <>
+      {items.map((d) => (
         <label class="switch" key={d.key}>
           <input
             type="checkbox"
-            checked={data[d.key] !== false}
+            checked={(data[d.key] ?? d.initially ?? true) !== false}
             onChange={(e) => {
               api.saveSettings({ [d.key]: e.currentTarget.checked }).then(
                 () => {
@@ -825,6 +843,15 @@ function DisplaySection() {
         </label>
       ))}
       {error !== undefined && <p class="bad">Not saved: {error}</p>}
+    </>
+  );
+}
+
+function DisplaySection() {
+  return (
+    <section class="settings" aria-label="Display">
+      <h2>Display</h2>
+      <Switches items={DISPLAY} />
     </section>
   );
 }
