@@ -8,6 +8,7 @@ import type { AudioClip, RecognisedTrack, RecognitionResult } from "@stream-scro
 import { nextClipAt, type NextClipSettings } from "../core/next-clip.js";
 import { applyObservation, closeStale, emptyPlayState, type Play, type PlayEvent, type PlaySettings, type PlayState } from "../core/plays.js";
 import type { PlayRecord, Repository } from "./db/repository.js";
+import type { ArtworkLookup } from "./metadata/artwork.js";
 import type { TrackQuery } from "./metadata/duration-lookup.js";
 import type { ProviderHost } from "./providers/host.js";
 import type { LiveStream } from "./twitch/helix.js";
@@ -34,6 +35,8 @@ export interface PipelineDeps {
   readonly host: Pick<ProviderHost, "recognise">;
   readonly durations: { lookup(query: TrackQuery): Promise<number | undefined> };
   readonly playSettings: () => PlaySettings;
+  /** Album covers: asked for on each match, so they are known before the page is opened. */
+  readonly artwork?: Pick<ArtworkLookup, "get">;
   /** Lets clips be spaced out once a song is confirmed; without it the interval never changes. */
   readonly clipSpacing?: () => NextClipSettings;
   /** Live stream lookup per channel; without it plays carry no stream data. */
@@ -127,6 +130,7 @@ export class RecognitionPipeline {
         this.deps.log?.("warn", `VOD lookup for stream ${streamId} failed: ${e instanceof Error ? e.message : String(e)}`);
       });
     }
+    if (record) this.deps.artwork?.get(record); // queues a lookup if the cover isn't known
     const spacing = this.deps.clipSpacing?.();
     const next = play && spacing ? nextClipAt(play, clipLengthSec, spacing) : undefined;
     return { outcome: result.kind, observationId, ...(record && { play: record }), ...(next !== undefined && { nextClipAt: next }), ...streamField };
