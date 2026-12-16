@@ -19,3 +19,7 @@ twice, so every upload needs a new one.
 
 **Every release must include the `.xpi` and `updates.json`.** Installed extensions look for
 updates at the latest release's `updates.json`; without it they stop finding them.
+
+**Don't delete the add-on at Mozilla.** Its ID (`browser_specific_settings.gecko.id`) can't be used
+again after that, and an extension with a new ID doesn't update the installed one. Always upload a
+new version to the existing add-on.
