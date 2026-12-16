@@ -134,6 +134,7 @@ const playPatchBody = z.strictObject({
   vodOffsetAdjustSec: z.number().min(-3600).max(3600).optional(),
   revert: z.array(z.enum(EDITABLE_FIELDS as [EditableField, ...EditableField[]])).optional(),
 });
+const bulkBody = z.strictObject({ ids: z.array(z.string().min(1).max(100)).min(1).max(1000) });
 const settingsBody = z.record(z.string(), z.unknown());
 
 function digest(s: string): Buffer {
@@ -336,6 +337,22 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return repo.getPlay(req.params.id, loadAppSettings(repo));
     });
   }
+
+  // Many at once: only songs that need no second look, checked again here as the page may be behind.
+  app.post("/api/plays/approve", (req, reply) => {
+    const b = bulkBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    const ready = (id: string) => {
+      const p = repo.getPlay(id);
+      return p !== undefined && !p.deleted && p.confirmed && p.eligibility.eligible;
+    };
+    return { changed: b.data.ids.filter((id) => ready(id) && repo.setReviewStatus(id, "approved", ["pending"]) === "ok") };
+  });
+  app.post("/api/plays/unapprove", (req, reply) => {
+    const b = bulkBody.safeParse(req.body);
+    if (!b.success) return badRequest(reply, zodMessage(b.error));
+    return { changed: b.data.ids.filter((id) => repo.setReviewStatus(id, "pending", ["approved"]) === "ok") };
+  });
 
   app.post<{ Params: { id: string } }>("/api/plays/:id/vod/recheck", async (req, reply) => {
     const play = repo.getPlay(req.params.id);

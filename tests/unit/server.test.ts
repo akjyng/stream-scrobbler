@@ -6,7 +6,7 @@ import { Repository } from "../../src/app/db/repository.js";
 import { RecognitionPipeline } from "../../src/app/pipeline.js";
 import { ProviderHost } from "../../src/app/providers/host.js";
 import { buildServer, type StartupControl } from "../../src/app/server.js";
-import { DEFAULT_PLAY_SETTINGS } from "../../src/core/plays.js";
+import { DEFAULT_PLAY_SETTINGS, type Play } from "../../src/core/plays.js";
 import type { StreamState } from "../../src/app/twitch/streams.js";
 import { loadAppSettings } from "../../src/app/app-settings.js";
 
@@ -40,6 +40,16 @@ async function setup(fakeOpts: FakeProviderOptions = {}, active: string | null =
   });
   close = () => app.close();
   return { app, repo, host, fake, now };
+}
+
+function songPlay(id: string, over: Partial<Play> = {}): Play {
+  const start = Date.now() - 3_600_000;
+  return {
+    id, songKey: `t:${id}`, providerId: "fake", track: { artist: "A", title: `T ${id}`, durationSec: 200 },
+    observationIds: ["1", "2"], impliedStarts: [start], estimatedStart: start, startApproximate: false,
+    detectedAt: start + 30_000, heardFrom: start + 30_000, heardUntil: start + 190_000, lastMatchAt: start + 180_000,
+    confirmed: true, closed: true, closedReason: "duration", closedAt: start + 210_000, ignoreDuration: false, ...over,
+  };
 }
 
 const auth = { "x-scrobbler-token": TOKEN };
@@ -81,6 +91,24 @@ describe("server: access control", () => {
     const r = await app.inject({ method: "GET", url: "/api/status", headers: { ...auth, origin: EXT } });
     expect(r.statusCode).toBe(200);
     expect(r.headers["access-control-allow-origin"]).toBe(EXT);
+  });
+});
+
+describe("server: approving many songs", () => {
+  it("approves only confirmed, scrobblable songs still to review, and can undo it", async () => {
+    const { app, repo } = await setup();
+    for (const id of ["a", "b", "gone", "no"]) repo.upsertPlay(songPlay(id), {});
+    repo.upsertPlay(songPlay("once", { confirmed: false }), {});
+    repo.upsertPlay(songPlay("short", { heardFrom: 1000, heardUntil: 2000, estimatedStart: Date.now() - 60_000 }), {});
+    repo.setDeleted("gone", true);
+    repo.setReviewStatus("no", "rejected", ["pending"]);
+    const post = async (action: string, ids: string[]) => (await app.inject({ method: "POST", url: `/api/plays/${action}`, headers: auth, payload: { ids } })).json<{ changed: string[] }>().changed;
+    expect(await post("approve", ["a", "b", "gone", "no", "once", "short", "missing"])).toEqual(["a", "b"]);
+    expect(repo.getPlay("a")?.reviewStatus).toBe("approved");
+    repo.setScrobbleResult("b", "scrobbled", null);
+    expect(await post("unapprove", ["a", "b"])).toEqual(["a"]);
+    expect(repo.getPlay("a")?.reviewStatus).toBe("pending");
+    expect((await app.inject({ method: "POST", url: "/api/plays/approve", headers: auth, payload: { ids: [] } })).statusCode).toBe(400);
   });
 });
 

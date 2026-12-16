@@ -75,4 +75,4 @@ input[type="checkbox"] { width: auto; align-self: start; }
 }
 h2 { font-size: 1.05rem; margin: 1.2rem 0 .3rem; }
 .note { font-size: .85em; }
-.scrobble-bar { margin: .5rem 0; }
+.bulk, .scrobble-bar { margin: .5rem 0; }

@@ -213,6 +213,21 @@ describe("review page: plays", () => {
     await expect.poll(() => repo.getPlay("a")?.reviewStatus).toBe("pending");
   });
 
+  it("approves all songs that can be scrobbled at once, and undoes it", async () => {
+    repo.upsertPlay(play("short", { heardFrom: NOW - 60_000, heardUntil: NOW - 50_000, estimatedStart: NOW - 60_000 }), { channel: "chan" });
+    const button = ui().getByRole("button", { name: /^Approve all/ });
+    await expect.poll(() => row("Song short").count(), { timeout: 8000 }).toBe(1);
+    const ready = repo.listPlays({ filter: "pending" }).filter((p) => p.eligibility.eligible).map((p) => p.id);
+    expect(await button.textContent()).toBe(`Approve all (${String(ready.length)})`);
+    await button.click();
+    await expect.poll(() => row("Song a").count()).toBe(0);
+    expect(await row("Song short").count()).toBe(1);
+    expect(repo.listApprovedPlays().map((p) => p.id).sort()).toEqual(ready.sort());
+    await ui().getByRole("button", { name: "undo" }).click();
+    await expect.poll(() => row("Song a").count()).toBe(1);
+    expect(repo.listApprovedPlays()).toEqual([]);
+  });
+
   it("opens on the list named in the address", async () => {
     await ui().goto(`${baseUrl}/?opened=1#unconfirmed`);
     await expect.poll(() => row("Song c").count()).toBe(1);

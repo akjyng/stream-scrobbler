@@ -84,6 +84,7 @@ function PlaysView() {
   const [filter, setFilter] = useState(filterFromHash() ?? "pending");
   const [editing, setEditing] = useState<string>();
   const [message, setMessage] = useState<string>();
+  const [undo, setUndo] = useState<string[]>();
   const { data, error, reload } = usePoll(() => api.plays(filter), [filter], editing !== undefined);
 
   const { data: settings } = usePoll(api.settings, [], true);
@@ -93,9 +94,26 @@ function PlaysView() {
     fn().then(
       () => {
         setMessage(done);
+        setUndo(undefined);
         reload();
       },
       (e: unknown) => {
+        setUndo(undefined);
+        setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      },
+    );
+  };
+
+  const ready = filter === "pending" ? (data ?? []).filter((p) => p.confirmed && p.eligibility.eligible) : [];
+  const approveAll = () => {
+    api.approveAll(ready.map((p) => p.id)).then(
+      ({ changed }) => {
+        setMessage(`${String(changed.length)} ${changed.length === 1 ? "song" : "songs"} approved.`);
+        setUndo(changed.length > 0 ? changed : undefined);
+        reload();
+      },
+      (e: unknown) => {
+        setUndo(undefined);
         setMessage(`Failed: ${e instanceof Error ? e.message : String(e)}`);
       },
     );
@@ -122,9 +140,24 @@ function PlaysView() {
       {message !== undefined && (
         <p class="message" role="status">
           {message}{" "}
+          {undo !== undefined && (
+            <>
+              <button type="button" class="link" onClick={() => act(() => api.unapproveAll(undo), "Moved back to review.")}>
+                undo
+              </button>{" "}
+            </>
+          )}
           <button type="button" class="link" onClick={() => setMessage(undefined)}>
             dismiss
           </button>
+        </p>
+      )}
+      {ready.length > 0 && (
+        <p class="bulk">
+          <button type="button" class="primary" disabled={editing !== undefined} onClick={approveAll}>
+            Approve all ({ready.length})
+          </button>{" "}
+          <span class="muted">Confirmed songs that can be scrobbled.</span>
         </p>
       )}
       {filter === "approved" && <ScrobbleBar onDone={reload} />}
