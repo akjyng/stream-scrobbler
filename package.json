@@ -1,6 +1,6 @@
 {
   "name": "stream-scrobbler",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "description": "Identify songs on livestreams through pluggable recognition providers, review them, and scrobble to Last.fm.",
   "license": "MIT",
   "private": true,
@@ -22,6 +22,7 @@
     "package:firefox": "npm run build:extension && cd extension/dist/firefox && zip -qr ../livestream-scrobbler-firefox.zip . -x '*.map'",
     "build:ui": "node scripts/build-ui.mjs",
     "package:desktop": "node scripts/build-desktop.mjs",
+    "package:release": "node scripts/build-release.mjs",
     "test:browser": "BROWSER=1 vitest run --project browser"
   },
   "devDependencies": {

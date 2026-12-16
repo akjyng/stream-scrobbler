@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Livestream Scrobbler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Captures short audio clips from a Twitch tab and sends them to your local Livestream Scrobbler app for song recognition.",
   "minimum_chrome_version": "116",
   "action": {
