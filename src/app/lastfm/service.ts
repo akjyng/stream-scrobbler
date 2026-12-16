@@ -5,6 +5,8 @@
  * - A play is sent at most once: it leaves "approved" as soon as Last.fm answers for it, and if
  *   the app stops mid-send, the plays being sent are marked failed on the next start rather
  *   than re-sent (the user checks their profile and re-approves if needed).
+ * - With automatic scrobbling on, the app calls `autoScrobble` regularly. It sends only plays that
+ *   have finished and stayed approved and unchanged for a minute, so a misclick can be undone.
  * - Transient errors back off (1, 2, 4 … 60 minutes); an invalid session disconnects.
  */
 import { randomBytes } from "node:crypto";
@@ -47,6 +49,10 @@ const SENDING_KEY = "lastfm.sending";
 const STATE_TTL_MS = 10 * 60_000;
 const BACKOFF_MIN_MS = 60_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
+/** How long a play must stay approved and unchanged before it is sent automatically. */
+const AUTO_DELAY_MS = 60_000;
+/** Automatic pause after an error that waiting won't fix. */
+const AUTO_PAUSE_MS = 60 * 60_000;
 const UNKNOWN_NOTE = "Last.fm's answer couldn't be read, so this may or may not have been scrobbled: check your Last.fm profile before approving it again.";
 
 export interface LastfmServiceOptions {
@@ -66,6 +72,10 @@ export class LastfmService {
   private backoffMs = 0;
   private lastRun: ScrobbleRun | null = null;
   private running: Promise<ScrobbleRun> | undefined;
+  private autoRunning: Promise<void> | undefined;
+  private autoPausedUntil = 0;
+  /** Plays waiting to be sent automatically: what would be sent, and since when. */
+  private readonly autoWaiting = new Map<string, { readonly content: string; readonly since: number }>();
 
   constructor(private readonly opts: LastfmServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -103,6 +113,7 @@ export class LastfmService {
       const session = await api.getSession(token);
       this.opts.repo.setKv(SESSION_KEY, JSON.stringify(session));
       this.opts.repo.setKv(RECONNECT_KEY, "0");
+      this.autoPausedUntil = 0;
       this.opts.log?.("info", `connected to Last.fm as ${session.name}`);
       return { ok: true, user: session.name };
     } catch (e) {
@@ -117,13 +128,57 @@ export class LastfmService {
 
   /** Send every approved, eligible play. Concurrent calls share one pass. */
   scrobbleApproved(): Promise<ScrobbleRun> {
-    this.running ??= this.run().finally(() => {
-      this.running = undefined;
-    });
+    // An automatic pass may be sending only some of them: let it finish, then send the rest.
+    this.running ??= (this.autoRunning ?? Promise.resolve())
+      .then(() => this.run())
+      .finally(() => {
+        this.running = undefined;
+      });
     return this.running;
   }
 
-  private async run(): Promise<ScrobbleRun> {
+  /** One automatic pass: send the plays that are due. Never rejects. */
+  autoScrobble(): Promise<void> {
+    if (this.running) return Promise.resolve();
+    this.autoRunning ??= this.autoPass()
+      .catch((e: unknown) => {
+        this.autoPausedUntil = this.now() + AUTO_PAUSE_MS;
+        this.opts.log?.("warn", `automatic scrobbling failed: ${e instanceof Error ? e.message : String(e)}`);
+      })
+      .finally(() => {
+        this.autoRunning = undefined;
+      });
+    return this.autoRunning;
+  }
+
+  /** Resolves when nothing is being sent. */
+  async idle(): Promise<void> {
+    await this.autoRunning;
+    await this.running?.catch(() => undefined);
+  }
+
+  private async autoPass(): Promise<void> {
+    const now = this.now();
+    const ready = this.opts.repo.listApprovedPlays().filter((p) => p.closed && p.eligibility.eligible);
+    const due = new Set<string>();
+    for (const id of this.autoWaiting.keys()) if (!ready.some((p) => p.id === id)) this.autoWaiting.delete(id);
+    for (const p of ready) {
+      const content = JSON.stringify(toItem(p));
+      const waiting = this.autoWaiting.get(p.id);
+      if (waiting?.content !== content) this.autoWaiting.set(p.id, { content, since: now });
+      else if (now - waiting.since >= AUTO_DELAY_MS) due.add(p.id);
+    }
+    const status = this.status();
+    if (due.size === 0 || !status.configured || !status.connected || status.blockedUntil !== null || now < this.autoPausedUntil) return;
+    const run = await this.run(due);
+    if (run.error !== undefined) {
+      this.opts.log?.("warn", `automatic scrobbling: ${run.error}`);
+      if (this.status().blockedUntil === null) this.autoPausedUntil = now + AUTO_PAUSE_MS;
+    }
+  }
+
+  /** `only`: leave other approved plays for later. */
+  private async run(only?: ReadonlySet<string>): Promise<ScrobbleRun> {
     const tally = { sent: 0, scrobbled: 0, rejected: 0, failed: 0, waiting: 0 };
     const skipped: { id: string; reason: string }[] = [];
     const finish = (error?: string): ScrobbleRun => {
@@ -141,6 +196,7 @@ export class LastfmService {
 
     const items: ScrobbleItem[] = [];
     for (const p of this.opts.repo.listApprovedPlays()) {
+      if (only && !only.has(p.id)) continue;
       if (p.eligibility.eligible) items.push(toItem(p));
       else skipped.push({ id: p.id, reason: p.eligibility.reason });
     }
@@ -153,6 +209,7 @@ export class LastfmService {
       this.blockedUntil = null;
       this.backoffMs = 0;
     }
+    this.autoPausedUntil = 0;
     return finish();
   }
 

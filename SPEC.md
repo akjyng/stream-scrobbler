@@ -478,6 +478,10 @@ is not.
   answer can't be read, or the app stops while a batch is in flight (recorded before sending),
   the entry is marked *failed* with a note to check the Last.fm profile, never re-sent
   automatically. Only one scrobble pass runs at a time.
+- **Automatic scrobbling** (`autoScrobble`, off by default) sends approved plays without the button.
+  Approval stays manual. A play is sent once it is closed and has been approved and unchanged for
+  a minute, which leaves time to undo or edit. It follows the same rules and back-off as the
+  button; after an error that waiting can't fix, it pauses for an hour or until reconnecting.
 - Requests are signed POSTs to `https://ws.audioscrobbler.com/2.0/` with `format=json`.
 
 ## 7. Errors, limits and back-off

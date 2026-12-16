@@ -74,3 +74,9 @@ doubtful plays without a dedup check (e.g. user.getRecentTracks).
 `LASTFM_API_KEY` and `LASTFM_SHARED_SECRET` (alias `LASTFM_API_SECRET`) in `.env`; values
 starting with `your-` count as unset. Creating the API account and approving access in the
 browser are human steps.
+
+## Automatic scrobbling
+`autoScrobble` (off by default) calls `LastfmService.autoScrobble()` every 15 s. It sends only plays that
+are approved, eligible, closed, and unchanged for a minute (the undo window). Errors that waiting
+cannot fix pause it for an hour or until reconnecting. The button waits for an automatic pass and then
+sends the rest, so nothing is sent twice.
