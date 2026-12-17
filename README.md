@@ -3,8 +3,9 @@
 Finds out which songs play on a Twitch stream, lets you review them, and scrobbles the ones you
 approve to Last.fm.
 
-A browser extension listens to the stream, and a small app on your own computer recognises the songs
-and keeps the list. Your songs stay on your computer.
+A browser extension records short clips of the stream, and a small app on your own computer sends them
+to a recognition service and keeps the list of songs. See
+[what leaves your computer](docs/guide.md#what-leaves-your-computer).
 
 - **Recognises songs while you watch**, with start times and album covers
 - **Nothing is scrobbled without your approval**, one by one or all at once
