@@ -4,7 +4,7 @@ import { checkSigned, updateManifest } from "../../scripts/lib/release.mjs";
 import { VERSION } from "../../src/index.js";
 
 const json = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8")) as Record<string, unknown>;
-const ID = "livestream-scrobbler@akjyng";
+const ID = "livestream-scrobbler@akjyng.github.io";
 const manifest = { version: "0.2.0", browser_specific_settings: { gecko: { id: ID, strict_min_version: "140.0" } } };
 
 describe("release versions", () => {
