@@ -8,7 +8,7 @@
 - [ ] New pure logic has tests, written first
 - [ ] External APIs are mocked in tests; any live check is opt-in (`npm run test:live`)
 - [ ] No secrets, tokens or personal data in code, fixtures or commit messages
-- [ ] README / SPEC.md updated if behaviour or setup changed
+- [ ] README, docs/guide.md or SPEC.md updated if behaviour or setup changed
 
 ### If this adds or changes a recognition provider
 
